@@ -17,7 +17,7 @@
 
     // ==================== обновления с GitHub ====================
     var UPDATE_BASE = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE/main';
-    var PANEL_VER = '1.2.1';
+    var PANEL_VER = '1.2.2';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -345,15 +345,27 @@
         };
     }
 
+    function normalizePanelPath(value) {
+        var root = String(value || '').trim();
+        try { root = decodeURIComponent(root); } catch (ignore) {}
+        if (/^file:/i.test(root)) {
+            root = root.replace(/^file:/i, '');
+            root = root.replace(/^[\\\/]+/, '');
+            // Windows-диск: C:\...; иначе считаем адрес UNC: //server/share.
+            if (!/^[A-Za-z]:[\\\/]/.test(root)) root = '//' + root;
+        }
+        if (/^[\\\/][A-Za-z]:[\\\/]/.test(root)) root = root.slice(1);
+        return root;
+    }
+
     function panelRoot(ctx) {
         var root = cs.getSystemPath ? cs.getSystemPath('extension') : '';
         if (!root && window.location && window.location.pathname) {
-            var pathname = decodeURIComponent(window.location.pathname);
-            if (/^\/[A-Za-z]:\//.test(pathname)) pathname = pathname.slice(1);
+            var pathname = window.location.pathname;
             root = pathname.slice(0, pathname.lastIndexOf('/'));
         }
         if (!root) throw new Error('CEP не сообщил путь к папке панели.');
-        return root;
+        return ctx.path.normalize(normalizePanelPath(root));
     }
 
     function panelPath(ctx, root, rel) {
