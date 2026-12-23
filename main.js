@@ -1,4 +1,4 @@
-/* Панель «Проверка имён» v3.2 (CEP) — мост к ExtendScript-движку dupcheck.jsxbin */
+/* Панель «Проверка имён» v3.3 (CEP) — мост к ExtendScript-движку dupcheck.jsxbin */
 (function () {
     var cs = new CSInterface();
     var busy = false;
@@ -17,7 +17,7 @@
 
     // ==================== обновления с GitHub ====================
     var UPDATE_BASE = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE/main';
-    var PANEL_VER = '1.1.1';
+    var PANEL_VER = '1.2.0';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -325,28 +325,83 @@
     }
 
     // ==================== обновления с GitHub ====================
-    // raw.githubusercontent.com отдаёт JSXBIN как ASCII-текст, поэтому бинарный
-    // движок не портится при передаче через responseText и ExtendScript.
-    function httpGet(url, cb) {
-        var x, finished = false;
+    // Сеть и файлы обслуживает встроенный в CEP Node.js. ExtendScript больше
+    // не участвует в обновлении, поэтому права на запись сценариев AE не нужны.
+    function getUpdaterContext() {
+        var req = window.require;
+        if (typeof req !== 'function' && typeof require === 'function') req = require;
+        if (typeof req !== 'function') {
+            throw new Error('Node.js недоступен в этой среде CEP. Обновите After Effects или переустановите панель.');
+        }
+        return {
+            fs: req('fs'), path: req('path'), os: req('os'),
+            https: req('https'), url: req('url')
+        };
+    }
+
+    function panelRoot(ctx) {
+        var root = cs.getSystemPath ? cs.getSystemPath('extension') : '';
+        if (!root && window.location && window.location.pathname) {
+            var pathname = decodeURIComponent(window.location.pathname);
+            if (/^\/[A-Za-z]:\//.test(pathname)) pathname = pathname.slice(1);
+            root = pathname.slice(0, pathname.lastIndexOf('/'));
+        }
+        if (!root) throw new Error('CEP не сообщил путь к папке панели.');
+        return root;
+    }
+
+    function panelPath(ctx, root, rel) {
+        return ctx.path.join.apply(ctx.path, [root].concat(String(rel).split('/')));
+    }
+
+    function httpGet(url, cb, redirects) {
+        var ctx, req, finished = false;
         function done(err, text) {
             if (finished) return;
             finished = true;
             cb(err, text || '');
         }
+        try { ctx = getUpdaterContext(); }
+        catch (e) { done(e.message, ''); return; }
+        var target = url + (url.indexOf('?') === -1 ? '?' : '&') + '_=' + Date.now();
         try {
-            x = new window.XMLHttpRequest();
-            x.open('GET', url + (url.indexOf('?') === -1 ? '?' : '&') + '_=' + Date.now(), true);
-            x.timeout = 30000;
-            x.onreadystatechange = function () {
-                if (x.readyState === 4) done(x.status === 200 ? null : ('HTTP ' + x.status), x.responseText);
-            };
-            x.onerror = function () { done('сетевая ошибка', ''); };
-            x.ontimeout = function () { done('превышено время ожидания', ''); };
-            x.onabort = function () { done('запрос отменён', ''); };
-            try { x.setRequestHeader('Cache-Control', 'no-cache'); } catch (ignore) {}
-            x.send();
-        } catch (e) { done(String(e), ''); }
+            req = ctx.https.get(target, {
+                headers: {
+                    'User-Agent': 'DupCheck-CEP-Updater',
+                    'Cache-Control': 'no-cache',
+                    'Accept': '*/*'
+                }
+            }, function (res) {
+                if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+                    res.resume();
+                    if ((redirects || 0) >= 5) { done('Слишком много перенаправлений.', ''); return; }
+                    httpGet(ctx.url.resolve(target, res.headers.location), cb, (redirects || 0) + 1);
+                    return;
+                }
+                if (res.statusCode !== 200) {
+                    res.resume();
+                    done('HTTP ' + res.statusCode, '');
+                    return;
+                }
+                var chunks = [], total = 0;
+                res.on('data', function (chunk) {
+                    total += chunk.length;
+                    if (total > 16 * 1024 * 1024) {
+                        done('Файл обновления слишком большой.', '');
+                        res.destroy();
+                        return;
+                    }
+                    chunks.push(chunk);
+                });
+                res.on('error', function (e) { done(String(e.message || e), ''); });
+                res.on('end', function () { done(null, Buffer.concat(chunks).toString('utf8')); });
+            });
+            req.setTimeout(30000, function () {
+                done('Превышено время ожидания.', '');
+                req.abort();
+            });
+            req.on('error', function (e) { done(String(e.message || e), ''); });
+        } catch (e) { done(String(e.message || e), ''); }
     }
 
     function verToNum(v) {
@@ -379,11 +434,50 @@
         return info;
     }
 
+    function ensureDir(ctx, dir) {
+        if (ctx.fs.existsSync(dir)) return;
+        var parent = ctx.path.dirname(dir);
+        if (parent !== dir) ensureDir(ctx, parent);
+        try { ctx.fs.mkdirSync(dir); }
+        catch (e) { if (!ctx.fs.existsSync(dir)) throw e; }
+    }
+
+    function removeTree(ctx, target) {
+        if (!target || !ctx.fs.existsSync(target)) return;
+        var stat = ctx.fs.lstatSync(target);
+        if (!stat.isDirectory()) { ctx.fs.unlinkSync(target); return; }
+        var names = ctx.fs.readdirSync(target);
+        for (var i = 0; i < names.length; i++) removeTree(ctx, ctx.path.join(target, names[i]));
+        ctx.fs.rmdirSync(target);
+    }
+
+    function copyPanelFiles(ctx, sourceRoot, targetRoot) {
+        for (var i = 0; i < UPDATE_FILES.length; i++) {
+            var rel = UPDATE_FILES[i];
+            var source = panelPath(ctx, sourceRoot, rel);
+            var target = panelPath(ctx, targetRoot, rel);
+            if (!ctx.fs.existsSync(source)) throw new Error('Не найден файл: ' + source);
+            ensureDir(ctx, ctx.path.dirname(target));
+            ctx.fs.copyFileSync(source, target);
+        }
+    }
+
+    function hasCompleteBackup(ctx, root) {
+        try {
+            var backup = ctx.path.join(root, '_backup');
+            for (var i = 0; i < UPDATE_FILES.length; i++) {
+                if (!ctx.fs.existsSync(panelPath(ctx, backup, UPDATE_FILES[i]))) return false;
+            }
+            return true;
+        } catch (e) { return false; }
+    }
+
     function syncBackupButton() {
-        callXS('DUP_backupExists', [], function (b) {
-            backupAvailable = !!(b.ok && b.exists);
-            el('rollbackBtn').disabled = busy || !backupAvailable;
-        });
+        try {
+            var ctx = getUpdaterContext();
+            backupAvailable = hasCompleteBackup(ctx, panelRoot(ctx));
+        } catch (e) { backupAvailable = false; }
+        el('rollbackBtn').disabled = busy || !backupAvailable;
     }
 
     function showUpdate(info) {
@@ -429,8 +523,8 @@
         });
     }
 
-    // Сначала скачиваем и проверяем все файлы. Только затем ExtendScript
-    // делает бэкап и устанавливает пакет с автоматическим откатом при сбое.
+    // Пакет скачивается в %TEMP%, затем Node.js создаёт бэкап и заменяет
+    // файлы. Если замена прервалась, уже изменённые файлы восстанавливаются.
     function runUpdate() {
         if (busy) return;
         setBusy(true);
@@ -456,39 +550,70 @@
                 return;
             }
 
-            var idx = 0;
-            function abortUpdate(message) {
-                callXS('DUP_discardStaged', [], function () {
-                    syncBackupButton();
-                    setBusy(false);
-                    setStatus(message, 'err');
-                });
+            var ctx, root, stage;
+            try {
+                ctx = getUpdaterContext();
+                root = panelRoot(ctx);
+                stage = ctx.fs.mkdtempSync(ctx.path.join(ctx.os.tmpdir(), 'dupcheck-update-'));
+            } catch (e) {
+                setBusy(false);
+                setStatus('Не удалось создать временную папку в %TEMP%: ' + String(e.message || e), 'err');
+                return;
             }
-            function next() {
-                if (idx >= UPDATE_FILES.length) {
-                    setStatus('Файлы скачаны. Создаю бэкап и устанавливаю обновление…', 'busy');
-                    callXS('DUP_installStaged', [], function (r) {
-                        if (!r.ok) {
-                            var msg = 'Обновление не установлено: ' + (r.error || 'неизвестная ошибка');
-                            if (r.rolledBack) msg += '. Прежняя версия восстановлена.';
-                            if (r.rollbackErrors && r.rollbackErrors.length) {
-                                msg += '. Ошибки восстановления: ' + r.rollbackErrors.join(', ');
-                            }
-                            abortUpdate(msg);
-                            return;
-                        }
-                        callXS('DUP_clearCache', [], function () {
-                            PANEL_VER = info.version;
-                            backupAvailable = true;
-                            pendingUpdate = null;
-                            el('ver').textContent = 'v' + PANEL_VER;
-                            el('updBanner').style.display = 'none';
-                            setBusy(false);
-                            setStatus('Обновлено до ' + PANEL_VER + '. Полностью перезапустите After Effects.');
-                        });
-                    });
+
+            function abortUpdate(message) {
+                try { removeTree(ctx, stage); } catch (ignore) {}
+                syncBackupButton();
+                setBusy(false);
+                setStatus(message, 'err');
+            }
+
+            function install() {
+                setStatus('Файлы скачаны. Создаю бэкап и устанавливаю обновление…', 'busy');
+                var backup = ctx.path.join(root, '_backup');
+                try { copyPanelFiles(ctx, root, backup); }
+                catch (backupError) {
+                    abortUpdate('Обновление отменено — бэкап не удался: ' +
+                        String(backupError.message || backupError) + '. Текущая версия не изменена.');
                     return;
                 }
+
+                var replaced = [];
+                try {
+                    for (var i = 0; i < UPDATE_FILES.length; i++) {
+                        var rel = UPDATE_FILES[i];
+                        var target = panelPath(ctx, root, rel);
+                        ensureDir(ctx, ctx.path.dirname(target));
+                        replaced.push(rel);
+                        ctx.fs.copyFileSync(panelPath(ctx, stage, rel), target);
+                    }
+                } catch (installError) {
+                    var rollbackErrors = [];
+                    for (var j = 0; j < replaced.length; j++) {
+                        try {
+                            ctx.fs.copyFileSync(panelPath(ctx, backup, replaced[j]), panelPath(ctx, root, replaced[j]));
+                        } catch (restoreError) { rollbackErrors.push(replaced[j] + ': ' + String(restoreError.message || restoreError)); }
+                    }
+                    var message = 'Обновление не установлено: ' + String(installError.message || installError);
+                    if (!rollbackErrors.length) message += '. Прежняя версия восстановлена.';
+                    else message += '. Ошибки восстановления: ' + rollbackErrors.join('; ');
+                    abortUpdate(message);
+                    return;
+                }
+
+                try { removeTree(ctx, stage); } catch (ignoreCleanup) {}
+                PANEL_VER = info.version;
+                backupAvailable = true;
+                pendingUpdate = null;
+                el('ver').textContent = 'v' + PANEL_VER;
+                el('updBanner').style.display = 'none';
+                setBusy(false);
+                setStatus('Обновлено до ' + PANEL_VER + '. Полностью перезапустите After Effects.');
+            }
+
+            var idx = 0;
+            function next() {
+                if (idx >= UPDATE_FILES.length) { install(); return; }
                 var rel = UPDATE_FILES[idx++];
                 setStatus('Скачиваю ' + rel + ' (' + idx + '/' + UPDATE_FILES.length + ')…', 'busy');
                 httpGet(UPDATE_BASE + '/' + rel, function (downloadError, body) {
@@ -508,13 +633,16 @@
                             return;
                         }
                     }
-                    callXS('DUP_stageFile', [rel, body], function (w) {
-                        if (!w.ok) {
-                            abortUpdate('Не удалось подготовить ' + rel + ': ' + (w.error || '') + '. Текущая версия не изменена.');
-                            return;
-                        }
-                        next();
-                    });
+                    try {
+                        var target = panelPath(ctx, stage, rel);
+                        ensureDir(ctx, ctx.path.dirname(target));
+                        ctx.fs.writeFileSync(target, body, 'utf8');
+                    } catch (writeError) {
+                        abortUpdate('Не удалось подготовить ' + rel + ': ' +
+                            String(writeError.message || writeError) + '. Текущая версия не изменена.');
+                        return;
+                    }
+                    next();
                 });
             }
             next();
@@ -525,16 +653,53 @@
         if (busy) return;
         setBusy(true);
         setStatus('Откатываю к предыдущей версии…', 'busy');
-        callXS('DUP_rollback', [], function (r) {
+        var ctx, root, safety;
+        try {
+            ctx = getUpdaterContext();
+            root = panelRoot(ctx);
+            if (!hasCompleteBackup(ctx, root)) throw new Error('Полный бэкап в папке _backup не найден.');
+            safety = ctx.fs.mkdtempSync(ctx.path.join(ctx.os.tmpdir(), 'dupcheck-rollback-'));
+            copyPanelFiles(ctx, root, safety); // страховка текущего состояния
+        } catch (e) {
+            try { if (ctx && safety) removeTree(ctx, safety); } catch (ignore) {}
             setBusy(false);
-            if (r.ok) {
-                pendingUpdate = null;
-                el('updBanner').style.display = 'none';
-                setStatus('Откат выполнен (' + (r.restored || []).length + ' файлов). Полностью перезапустите After Effects.');
-            } else {
-                setStatus('Откат не удался: ' + (r.error || ''), 'err');
+            setStatus('Откат не удался: ' + String(e.message || e), 'err');
+            return;
+        }
+
+        var backup = ctx.path.join(root, '_backup'), replaced = [];
+        try {
+            for (var i = 0; i < UPDATE_FILES.length; i++) {
+                replaced.push(UPDATE_FILES[i]);
+                ctx.fs.copyFileSync(panelPath(ctx, backup, UPDATE_FILES[i]), panelPath(ctx, root, UPDATE_FILES[i]));
             }
-        });
+        } catch (rollbackError) {
+            var restoreErrors = [];
+            for (var j = 0; j < replaced.length; j++) {
+                try { ctx.fs.copyFileSync(panelPath(ctx, safety, replaced[j]), panelPath(ctx, root, replaced[j])); }
+                catch (restoreError) { restoreErrors.push(replaced[j] + ': ' + String(restoreError.message || restoreError)); }
+            }
+            try { removeTree(ctx, safety); } catch (ignoreCleanup) {}
+            setBusy(false);
+            var message = 'Откат не удался: ' + String(rollbackError.message || rollbackError);
+            if (!restoreErrors.length) message += '. Состояние до отката восстановлено.';
+            else message += '. Ошибки восстановления: ' + restoreErrors.join('; ');
+            setStatus(message, 'err');
+            return;
+        }
+
+        try {
+            removeTree(ctx, safety);
+            var restored = JSON.parse(ctx.fs.readFileSync(panelPath(ctx, root, 'version.json'), 'utf8'));
+            if (/^\d+(?:\.\d+){1,3}$/.test(String(restored.version || ''))) {
+                PANEL_VER = String(restored.version);
+                el('ver').textContent = 'v' + PANEL_VER;
+            }
+        } catch (ignoreVersion) {}
+        pendingUpdate = null;
+        el('updBanner').style.display = 'none';
+        setBusy(false);
+        setStatus('Откат выполнен (' + UPDATE_FILES.length + ' файлов). Полностью перезапустите After Effects.');
     }
 
     el('checkUpdBtn').addEventListener('click', function () { checkUpdates(false); });

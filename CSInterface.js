@@ -21,3 +21,11 @@ CSInterface.prototype.getHostEnvironment = function () {
     } catch (e) {}
     return null;
 };
+CSInterface.prototype.getSystemPath = function (pathType) {
+    try {
+        if (window.__adobe_cep__ && window.__adobe_cep__.getSystemPath) {
+            return window.__adobe_cep__.getSystemPath(pathType);
+        }
+    } catch (e) {}
+    return null;
+};
