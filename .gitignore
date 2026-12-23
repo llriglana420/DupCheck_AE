@@ -1,0 +1,12 @@
+# Приватный исходник ExtendScript — не публиковать
+/jsx/dupcheck.jsx
+
+# Локальные резервные копии и отладочные файлы
+/_backup/
+/_update_staging/
+/.debug
+*.log
+
+# Системные файлы
+.DS_Store
+Thumbs.db

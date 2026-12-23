@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Проверка имён</title>
+<style>
+  :root {
+    --bg: #232323; --bg2: #2e2e2e; --fg: #d6d6d6;
+    --accent: #3a7bfd; --red: #e5484d; --yellow: #f5c518;
+    --purple: #8e4ec6; --orange: #f76b15; --cyan: #12a594;
+    --border: #3f3f3f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg);
+    font: 13px/1.45 "Segoe UI", Arial, sans-serif; height: 100%; overflow: hidden; }
+  #app { display: flex; flex-direction: column; height: 100vh; padding: 10px; gap: 8px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  button, select {
+    background: var(--bg2); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 4px; padding: 5px 12px; font: inherit; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  #scope { min-width: 190px; }
+  label.chk { display: flex; align-items: center; gap: 5px; user-select: none; }
+  #status { padding: 4px 8px; background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 4px; min-height: 26px; white-space: pre-line; }
+  #status.err { border-color: var(--red); color: #ffb3b5; }
+  #status.busy { border-color: var(--accent); color: #9db9ff; }
+  #updBanner { display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+    background: #2b3a2b; border: 1px solid #46a758; border-radius: 4px; color: #b8e6b8; }
+  #updBanner b { color: #fff; }
+  #report {
+    flex: 1; overflow: auto; background: #1b1b1b; border: 1px solid var(--border);
+    border-radius: 4px; padding: 8px 10px; white-space: pre-wrap;
+    font: 12px/1.5 Consolas, "Courier New", monospace;
+  }
+  /* ===== дерево отчёта ===== */
+  #report { padding: 0; }
+  .tsum { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .tsum .meta { color: #8a8a8a; font-size: 11px; }
+  .tstats { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .stat { display: inline-flex; align-items: center; gap: 6px; font-size: 11px;
+    padding: 2px 9px; border-radius: 10px; background: #2e2e2e;
+    border: 1px solid #3f3f3f; color: #ccc; cursor: pointer; user-select: none; }
+  .stat:hover { border-color: #5a5a5a; }
+  .stat.on { border-color: var(--accent); color: #fff; background: #31415e; }
+  .stat.reset { color: #ff8a8c; }
+  .stat i { width: 8px; height: 8px; border-radius: 2px; }
+  .s-red { background: var(--red); } .s-yellow { background: var(--yellow); }
+  .s-purple { background: var(--purple); } .s-orange { background: var(--orange); }
+  .s-cyan { background: var(--cyan); } .s-ok { background: #46a758; }
+  .s-renamed { background: var(--accent); } .s-err { background: #ff3355; }
+  .tsec-h { position: sticky; top: 0; display: block; padding: 6px 10px;
+    background: #262626; border-bottom: 1px solid var(--border);
+    cursor: pointer; user-select: none; font-weight: 600; }
+  .tsec-t { display: flex; align-items: center; gap: 7px; }
+  .tsec-s { color: #8a8a8a; font-size: 11px; font-weight: 400; margin-top: 2px; }
+  .tsec-t .cnt { margin-left: auto; background: #3a3a3a; border-radius: 9px;
+    padding: 0 8px; font-size: 11px; color: #bbb; font-weight: 400; }
+  .chev { color: #777; width: 12px; flex: none; }
+  .tgrp-h { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 30px;
+    cursor: pointer; user-select: none; color: #9db9ff; font-weight: 600; }
+  .tgrp-h .gsub { color: #8a8a8a; font-weight: 400; font-size: 11px; }
+  .trow { display: flex; align-items: center; gap: 7px; padding: 2px 10px 2px 12px;
+    min-height: 24px; font-size: 12px; }
+  .trow:hover { background: #262626; }
+  .trow[data-r] { cursor: pointer; }
+  .trow.ok { opacity: .6; }
+  .act { width: 88px; flex: none; font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .5px; }
+  .a-red { color: #ff6b6e; } .a-yellow { color: #ffd84d; } .a-purple { color: #c89aff; }
+  .a-orange { color: #ffa06b; } .a-cyan { color: #54dcc9; } .a-ok { color: #6fbf73; }
+  .a-renamed { color: #7ea6ff; } .a-err { color: #ff3355; } .a-none { color: #666; }
+  .chip { width: 11px; height: 11px; border-radius: 2px; flex: none; }
+  .chip.empty { background: #3a3a3a; }
+  .chip.red { background: var(--red); }
+  .chip.yellow { background: var(--yellow); }
+  .chip.purple { background: var(--purple); }
+  .chip.orange { background: var(--orange); }
+  .chip.cyan { background: var(--cyan); }
+  .chip.ok { background: #46a758; }
+  .chip.renamed { background: var(--accent); }
+  .chip.err { background: #ff3355; box-shadow: 0 0 4px #ff3355; }
+  .trow .where { color: #8a8a8a; margin-left: 6px; }
+  .licon { width: 16px; height: 16px; flex: none; color: #9aa4b2; margin-left: 2px; }
+  .k-yellow { color: #e8c55a; }
+  .cname { color: #7ea6ff; cursor: pointer; }
+  .cname:hover { text-decoration: underline; }
+  .tgrp-h .cname { font-size: 11px; }
+  .trow .nm { color: #e8e8e8; font-weight: 600; margin-left: 4px; }
+  .trow .nm.comp { margin-left: 0; }
+  .badge { margin-left: 6px; font-size: 10px; color: #7f8aa0; border: 1px solid #3f3f3f;
+    border-radius: 3px; padding: 0 4px; }
+  .trow .note { margin-left: auto; color: #8a8a8a; font-style: italic;
+    padding-left: 12px; text-align: right; }
+  .tempty { padding: 16px; text-align: center; color: #6fbf73; }
+  /* запасная раскраска плоского текста (старый движок) */
+  .f-red { color: #ff6b6e; } .f-yellow { color: #ffd84d; } .f-purple { color: #c89aff; }
+  .f-orange { color: #ffa06b; } .f-cyan { color: #54dcc9; } .f-ok { color: #8fce8f; }
+  .f-sec { color: #9db9ff; font-weight: 600; } .f-grp { color: #fff; font-weight: 600; }
+  .f-cmt { color: #8a8a8a; font-weight: 400; } .f-tag2 { color: #7f8aa0; font-weight: 400; }
+  #legend { font-size: 12px; color: #a8a8a8; display: flex; gap: 14px; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+  .dot.red { background: var(--red); } .dot.yellow { background: var(--yellow); }
+  .dot.purple { background: var(--purple); } .dot.orange { background: var(--orange); }
+  .dot.cyan { background: var(--cyan); }
+  .dot.red { background: var(--red); }
+  #title { font-weight: 600; font-size: 14px; }
+  #title .ver { color: #8a8a8a; font-weight: 400; font-size: 12px; margin-left: 6px; }
+  .sep { width: 1px; height: 20px; background: var(--border); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="row">
+    <span id="title">Проверка дублей имён<span class="ver" id="ver"></span></span>
+    <span class="grow"></span>
+    <span id="ae" style="color:#8a8a8a"></span>
+  </div>
+
+  <div class="row">
+    <label for="scope">Область:</label>
+    <select id="scope">
+      <option value="active">Активная композиция</option>
+      <option value="project">Весь проект</option>
+      <option value="selected">Выбранные в Project</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="marks" checked> Ставить метки</label>
+    <span class="grow"></span>
+    <button id="rerun" class="primary">&#x27F3; Проверить</button>
+  </div>
+
+  <div id="status">Готово.</div>
+  <div id="updBanner" style="display:none">
+    <span>Доступна версия <b id="updVer"></b></span>
+    <span class="grow"></span>
+    <button id="updBtn" class="primary">Обновить</button>
+    <button id="updSkip">Позже</button>
+  </div>
+  <div id="report"></div>
+
+  <div class="row">
+    <div id="legend">
+      <span><span class="dot red"></span>лишняя копия</span>
+      <span><span class="dot yellow"></span>внимание на имя композиции/папки</span>
+      <span><span class="dot purple"></span>«плохое имя»</span>
+      <span><span class="dot orange"></span>одинаковые имена композиций</span>
+      <span><span class="dot cyan"></span>имя в разных композициях</span>
+    </div>
+    <span class="grow"></span>
+    <button id="import">Загрузить PSD из папки…</button>
+    <button id="checkUpdBtn" title="Проверить новую версию на GitHub">Проверить обновления</button>
+    <button id="rollbackBtn" disabled title="Вернуть предыдущую версию из _backup">&#8617; Откатить</button>
+    <span class="sep"></span>
+    <button id="saveTxt">Сохранить отчёт…</button>
+    <button id="saveJson">Сохранить JSON…</button>
+  </div>
+</div>
+
+<script src="CSInterface.js"></script>
+<script src="main.js"></script>
+</body>
+</html>
