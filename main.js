@@ -17,7 +17,7 @@
 
     // ==================== обновления с GitHub ====================
     var UPDATE_BASE = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE/main';
-    var PANEL_VER = '1.2.0';
+    var PANEL_VER = '1.2.1';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -329,13 +329,19 @@
     // не участвует в обновлении, поэтому права на запись сценариев AE не нужны.
     function getUpdaterContext() {
         var req = window.require;
+        if (typeof req !== 'function' && window.cep_node && typeof window.cep_node.require === 'function') {
+            req = window.cep_node.require;
+        }
+        if (typeof req !== 'function' && typeof cep_node !== 'undefined' && cep_node && typeof cep_node.require === 'function') {
+            req = cep_node.require;
+        }
         if (typeof req !== 'function' && typeof require === 'function') req = require;
         if (typeof req !== 'function') {
-            throw new Error('Node.js недоступен в этой среде CEP. Обновите After Effects или переустановите панель.');
+            throw new Error('Node.js недоступен: проверьте --enable-nodejs и --mixed-context в CSXS/manifest.xml и перезапустите AE.');
         }
         return {
             fs: req('fs'), path: req('path'), os: req('os'),
-            https: req('https'), url: req('url')
+            https: req('https'), url: req('url'), Buffer: req('buffer').Buffer
         };
     }
 
@@ -394,7 +400,7 @@
                     chunks.push(chunk);
                 });
                 res.on('error', function (e) { done(String(e.message || e), ''); });
-                res.on('end', function () { done(null, Buffer.concat(chunks).toString('utf8')); });
+                res.on('end', function () { done(null, ctx.Buffer.concat(chunks).toString('utf8')); });
             });
             req.setTimeout(30000, function () {
                 done('Превышено время ожидания.', '');
