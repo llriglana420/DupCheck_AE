@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionManifest Version="7.0"
   ExtensionBundleId="ru.local.dupcheck"
-  ExtensionBundleVersion="1.2.2"
+  ExtensionBundleVersion="1.2.3"
   ExtensionBundleName="DupCheck"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="ru.local.dupcheck.panel" Version="1.2.2"/>
+    <Extension Id="ru.local.dupcheck.panel" Version="1.2.3"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
