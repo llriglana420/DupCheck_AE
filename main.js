@@ -18,7 +18,7 @@
     // ==================== обновления с GitHub ====================
     var UPDATE_RAW_ROOT = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
     var UPDATE_API_BASE = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
-    var PANEL_VER = '1.3.3a';
+    var PANEL_VER = '1.3.3b';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -1018,7 +1018,14 @@
             } else {
                 pendingUpdate = null;
                 el('updBanner').style.display = 'none';
-                if (!silent) setStatus('У вас актуальная версия ' + PANEL_VER + '.');
+                if (!silent) {
+                    if (compareVersions(info.version, PANEL_VER) < 0) {
+                        var chLabel = channelAtStart === 'beta' ? 'Beta' : 'Stable';
+                        setStatus('В канале ' + chLabel + ' последняя версия ' + info.version + ', у вас установлена более новая сборка ' + PANEL_VER + ' — обновление не требуется.');
+                    } else {
+                        setStatus('У вас актуальная версия ' + PANEL_VER + '.');
+                    }
+                }
             }
             finish();
         }, channelAtStart);

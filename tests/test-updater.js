@@ -314,7 +314,7 @@ async function testPrereleaseRejectsOlderAndInvalid() {
     try {
         await new Promise(function (resolve) { setTimeout(resolve, 50); });
         older.fire('checkUpdBtn');
-        await waitFor(function () { return older.elements.status.textContent === 'У вас актуальная версия 1.3.0b.'; }, 'старая тестовая версия не предлагается');
+        await waitFor(function () { return older.elements.status.textContent === 'В канале Stable последняя версия 1.3.0a, у вас установлена более новая сборка 1.3.0b — обновление не требуется.'; }, 'старая тестовая версия не предлагается');
         assert.strictEqual(older.elements.updBanner.style.display, 'none');
     } finally {
         older.cleanup();
@@ -428,6 +428,21 @@ async function testChannelSwitch() {
         assert.strictEqual(h.elements.updBanner.style.display, 'none');
     } finally {
         h.cleanup();
+    }
+    const betaNewer = createHarness({
+        currentVersion: '1.3.2a',
+        branchVersions: { main: '1.3.1', beta: '1.3.2a' },
+        storageSeed: { 'dupcheck.updateChannel': 'beta' }
+    });
+    try {
+        await new Promise(function (resolve) { setTimeout(resolve, 60); });
+        betaNewer.elements.updateChannel.value = 'main';
+        betaNewer.elements.updateChannel.listeners.change();
+        await waitFor(function () { return betaNewer.elements.status.textContent.indexOf('В канале Stable последняя версия 1.3.1') === 0; }, 'понятный статус Stable при более новой Beta-сборке');
+        assert.strictEqual(betaNewer.elements.ver.textContent, 'v1.3.2a', 'Номер установленной версии остаётся 1.3.2a');
+        assert.strictEqual(betaNewer.elements.updBanner.style.display, 'none', 'Баннер понижения не показывается');
+    } finally {
+        betaNewer.cleanup();
     }
 }
 
