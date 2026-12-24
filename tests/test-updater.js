@@ -55,7 +55,10 @@ function createHarness(options) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dupcheck-panel-test-'));
     const currentVersion = options.currentVersion || '1.1.1';
     let reloadCount = 0;
-    let activeSha = options.commitSha || defaultSha;
+    const branchShas = { main: options.commitSha || defaultSha, beta: options.betaCommitSha || (options.commitSha || defaultSha) };
+    const versionMap = Object.assign({ main: options.remoteVersion, beta: options.remoteVersion }, options.branchVersions || {});
+    let activeSha = branchShas.main;
+    let activeBranch = 'main';
     let shaSequence = 0;
     const engineReloads = [];
     writePanel(root, currentVersion, 'old');
@@ -111,19 +114,22 @@ function createHarness(options) {
                 res.destroy = function () {};
                 let body = '';
                 const expectedRaw = rawRoot + '/' + activeSha + '/';
-                if (cleanUrl === apiBase + '/commits/main') {
+                if (cleanUrl === apiBase + '/commits/main' || cleanUrl === apiBase + '/commits/beta') {
+                    activeBranch = cleanUrl.endsWith('/beta') ? 'beta' : 'main';
+                    activeSha = branchShas[activeBranch];
                     res.statusCode = 200;
                     body = options.badApiResponse ? options.badApiResponse : JSON.stringify({ sha: activeSha });
-                } else if (cleanUrl.indexOf('https://github.com/llriglana420/DupCheck_AE/commits/main.atom') === 0) {
+                } else if (/commits\/(main|beta)\.atom/.test(cleanUrl)) {
                     res.statusCode = 200;
                     body = '<feed><entry><id>tag:github.com,2008:Grit::Commit/' + activeSha + '</id></entry></feed>';
                 } else if (cleanUrl.indexOf(expectedRaw) !== 0) {
                     res.statusCode = 404;
                 } else {
                     const rel = cleanUrl.slice(expectedRaw.length);
+                    const remoteVersion = versionMap[activeBranch];
                     if (rel === 'version.json') {
                         res.statusCode = 200;
-                        const info = { version: options.remoteVersion, files: manifest.files };
+                        const info = { version: remoteVersion, files: manifest.files };
                         if (manifest.notes) info.notes = manifest.notes;
                         if (manifest.notesHistory) info.notesHistory = manifest.notesHistory;
                         body = JSON.stringify(info);
@@ -131,7 +137,7 @@ function createHarness(options) {
                         res.statusCode = 503;
                     } else {
                         res.statusCode = 200;
-                        body = fileBody(rel, options.remoteVersion, 'new');
+                        body = fileBody(rel, remoteVersion, 'new');
                     }
                 }
                 callback(res);
@@ -174,7 +180,7 @@ function createHarness(options) {
         require: options.nodeMode === 'cep_node' ? undefined : nodeRequire,
         cep_node: options.nodeMode === 'cep_node' ? { require: nodeRequire } : undefined,
         localStorage: {
-            _data: Object.assign({}, options.storageSeed || {}),
+            _data: Object.assign({ 'dupcheck.updateChannel': 'main' }, options.storageSeed || {}),
             getItem: function (k) { return Object.prototype.hasOwnProperty.call(this._data, k) ? this._data[k] : null; },
             setItem: function (k, v) { this._data[k] = String(v); }
         },
@@ -197,9 +203,13 @@ function createHarness(options) {
         elements: elements,
         requests: requests,
         setRemoteVersion: function (version) {
+            versionMap[activeBranch] = version;
+            versionMap.main = version;
             options.remoteVersion = version;
             shaSequence++;
             activeSha = shaSequence.toString(16).padStart(40, '0');
+            branchShas[activeBranch] = activeSha;
+            branchShas.main = activeSha;
         },
         reloadCount: function () { return reloadCount; },
         engineReloads: engineReloads,
@@ -347,10 +357,11 @@ async function testUpdateNotesWindow() {
     }
 
     // Внутри одной номерной базы: только notes текущей тестовой сборки.
-    const numericBase = target.replace(/[a-z]$/, '');
+    const sameVersion = /a$/.test(target) ? target.replace(/a$/, 'b') : target;
+    const numericBase = sameVersion.replace(/[a-z]$/, '');
     const same = createHarness({
-        remoteVersion: target,
-        currentVersion: target,
+        remoteVersion: sameVersion,
+        currentVersion: sameVersion,
         storageSeed: { 'dupcheck.lastVersionSeen': numericBase + 'a' }
     });
     try {
@@ -391,6 +402,35 @@ async function testAtomFallback() {
     }
 }
 
+async function testChannelSwitch() {
+    const betaSha = 'b'.repeat(64);
+    const h = createHarness({
+        currentVersion: '1.3.1',
+        remoteVersion: '1.3.1',
+        branchVersions: { main: '1.3.1', beta: '1.3.2a' },
+        betaCommitSha: betaSha
+    });
+    try {
+        await new Promise(function (resolve) { setTimeout(resolve, 60); });
+        assert.strictEqual(h.elements.updateChannel.value, 'main', 'Стабильная версия по умолчанию на Stable');
+        assert.strictEqual(h.elements.updBanner.style.display, 'none', 'Stable не видит буквенную версию из beta');
+
+        h.elements.updateChannel.value = 'beta';
+        h.elements.updateChannel.listeners.change();
+        await waitFor(function () { return h.elements.updBanner.style.display !== 'none'; }, 'предложение beta-версии');
+        assert.strictEqual(h.elements.updVer.textContent, '1.3.2a');
+        assert(h.requests.some(function (u) { return u.indexOf(apiBase + '/commits/beta') === 0; }), 'Проверяется ветка beta');
+        assert(h.requests.some(function (u) { return u.indexOf(rawRoot + '/' + betaSha + '/version.json') === 0; }), 'version.json скачивается из SHA ветки beta');
+
+        h.elements.updateChannel.value = 'main';
+        h.elements.updateChannel.listeners.change();
+        await waitFor(function () { return h.elements.status.textContent === 'У вас актуальная версия 1.3.1.'; }, 'возврат на Stable');
+        assert.strictEqual(h.elements.updBanner.style.display, 'none');
+    } finally {
+        h.cleanup();
+    }
+}
+
 (async function () {
     await testSuccessAndRollback();
     await testDownloadFailure();
@@ -399,7 +439,8 @@ async function testAtomFallback() {
     await testPrereleaseRejectsOlderAndInvalid();
     await testUpdateNotesWindow();
     await testAtomFallback();
-    console.log('OK: SHA-пакет, Atom fallback, обновление, откат, версии и окно «Что нового».');
+    await testChannelSwitch();
+    console.log('OK: SHA-пакет, Atom fallback, каналы Stable/Beta, обновление, откат, версии и окно.');
 })().catch(function (error) {
     console.error(error.stack || error);
     process.exit(1);

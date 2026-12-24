@@ -209,6 +209,11 @@
   </div>
 
   <div class="row updateBar">
+    <label for="updateChannel" class="filesMeta">Канал:</label>
+    <select id="updateChannel" title="Stable — только стабильные версии из main; Beta — тестовые сборки из beta">
+      <option value="main">Stable</option>
+      <option value="beta">Beta</option>
+    </select>
     <button id="checkUpdBtn" title="Проверить новую версию на GitHub">Проверить обновления</button>
     <button id="rollbackBtn" disabled title="Вернуть предыдущую версию из _backup">&#8617; Откатить</button>
   </div>
