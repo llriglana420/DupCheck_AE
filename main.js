@@ -18,7 +18,7 @@
     // ==================== обновления с GitHub ====================
     var UPDATE_RAW_ROOT = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
     var UPDATE_API_BASE = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
-    var PANEL_VER = '1.3.3';
+    var PANEL_VER = '1.3.4a';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -1033,33 +1033,102 @@
 
     // После замены файлов загружаем JSXBIN вручную и перезагружаем CEP-страницу.
     // Простого location.reload() недостаточно, если ExtendScript уже кэшировал JSX.
-    function restartCepPanel(message) {
-        setStatus(message + ' Перезапускаю панель CEP…', 'busy');
-        var done = false;
-        function reloadPage() {
-            if (done) return;
-            done = true;
-            if (window.location && typeof window.location.reload === 'function') {
-                window.location.reload();
+    // Формируем ExtendScript-скрипт жёсткой перезагрузки: сбрасываем кэши в $.global,
+    // загружаем JSXBIN и сразу сверяем версию реального движка через DUP_info().
+    // Ошибки НЕ глотаются — возвращаем строку с описанием для диагностики и повторов.
+    function buildEngineReloadScript(jsxPath) {
+        return 'var __dupOut = "ERR:неизвестно"; try {' +
+            '$.global.AE_DUP_LAST_ST = null; $.global.AE_DUP_REFS = null;' +
+            '$.global.AE_DUP_FILE_REFS = null; $.global.AE_DUP_CHECK = null;' +
+            '$.evalFile(' + JSON.stringify(jsxPath) + ');' +
+            'var __dupInfo = JSON.parse(DUP_info());' +
+            '__dupOut = "OK:" + String(__dupInfo && __dupInfo.version ? __dupInfo.version : "?");' +
+            '} catch (e) { __dupOut = "ERR:" + String(e) + (e && e.line ? " (строка " + e.line + ")" : ""); } __dupOut;';
+    }
+
+    // Повторяем загрузку до 3 раз (0, 300, 900 мс) — сразу после копирования файлов
+    // антивирус или файловый кэш могут недолго держать старый/незаблокированный JSXBIN.
+    function loadEngineVerified(jsxPath, expectedVer, cb) {
+        var delays = [0, 300, 900], attempt = 0, lastDetail = '';
+        function run() {
+            var doneCb = false;
+            var timer = setTimeout(function () {
+                if (doneCb) return;
+                doneCb = true;
+                lastDetail = 'таймаут ответа ExtendScript';
+                nextAttempt();
+            }, 3000);
+            cs.evalScript(buildEngineReloadScript(jsxPath), function (raw) {
+                if (doneCb) return;
+                doneCb = true;
+                clearTimeout(timer);
+                var s = String(raw == null ? '' : raw);
+                if (s.indexOf('OK:') === 0 && (!expectedVer || s.slice(3) === expectedVer)) {
+                    cb(true, s.slice(3));
+                    return;
+                }
+                if (s.indexOf('OK:') === 0) lastDetail = 'движок отдал версию ' + s.slice(3) + ' вместо ' + expectedVer;
+                else lastDetail = s || 'пустой ответ ExtendScript';
+                nextAttempt();
+            });
+        }
+        function nextAttempt() {
+            attempt++;
+            if (attempt < delays.length) setTimeout(run, delays[attempt]);
+            else cb(false, lastDetail);
+        }
+        run();
+    }
+
+    // Жёсткая перезагрузка окна панели с cache-buster: обходим браузерный кэш CEF.
+    function reloadPanelWindowHard() {
+        var ts = new Date().getTime();
+        try {
+            if (window.location && typeof window.location.replace === 'function') {
+                var base = String(window.location.pathname || 'index.html').split('/').pop() || 'index.html';
+                window.location.replace(base + '?_=' + ts);
                 return;
             }
-            setBusy(false);
-            setStatus(message + ' Перезагрузите панель вручную через меню CEP.', '');
+        } catch (ignoreReplace) {}
+        if (window.location && typeof window.location.reload === 'function') {
+            window.location.reload();
         }
+    }
 
-        var timer = setTimeout(reloadPage, 1500);
+    function restartCepPanel(message, expectedVer) {
+        var targetVer = expectedVer || PANEL_VER;
+        setBusy(true);
+        setStatus(message + ' Жёстко перезагружаю движок панели…', 'busy');
+        var jsxPath = null;
         try {
             var ctx = getUpdaterContext();
-            var jsxPath = panelPath(ctx, panelRoot(ctx), 'jsx/dupcheck.jsxbin').replace(/\\/g, '/');
-            var script = 'try { $.evalFile(' + JSON.stringify(jsxPath) + '); } catch (e) {}';
-            cs.evalScript(script, function () {
-                clearTimeout(timer);
-                reloadPage();
-            });
-        } catch (e) {
-            clearTimeout(timer);
-            reloadPage();
+            jsxPath = panelPath(ctx, panelRoot(ctx), 'jsx/dupcheck.jsxbin').replace(/\\/g, '/');
+        } catch (e) {}
+        if (!jsxPath) {
+            setBusy(false);
+            reloadPanelWindowHard();
+            return;
         }
+        var finished = false;
+        var guard = setTimeout(function () {
+            if (finished) return;
+            finished = true;
+            setBusy(false);
+            reloadPanelWindowHard();
+        }, 8000);
+        loadEngineVerified(jsxPath, targetVer, function (ok, detail) {
+            if (finished) return;
+            finished = true;
+            clearTimeout(guard);
+            setBusy(false);
+            if (ok) {
+                setStatus(message + ' Движок перезагружен (v' + detail + '). Перезапускаю окно панели…', '');
+                setTimeout(reloadPanelWindowHard, 120);
+            } else {
+                setStatus(message + ' Движок не подтвердил перезагрузку (' + detail + '). Повторю при открытии окна…', 'err');
+                setTimeout(reloadPanelWindowHard, 900);
+            }
+        });
     }
 
     // Пакет скачивается в %TEMP%, затем Node.js создаёт бэкап и заменяет
@@ -1141,7 +1210,7 @@
                 el('ver').textContent = 'v' + PANEL_VER;
                 el('updBanner').style.display = 'none';
                 setBusy(false);
-                restartCepPanel('Обновлено до ' + PANEL_VER + '.');
+                restartCepPanel('Обновлено до ' + PANEL_VER + '.', PANEL_VER);
             }
 
             var idx = 0;
@@ -1232,7 +1301,7 @@
         pendingUpdate = null;
         el('updBanner').style.display = 'none';
         setBusy(false);
-        restartCepPanel('Откат выполнен (' + UPDATE_FILES.length + ' файлов).');
+        restartCepPanel('Откат выполнен (' + UPDATE_FILES.length + ' файлов).', PANEL_VER);
     }
 
     // ==================== окно «Что нового» ====================
@@ -1391,13 +1460,22 @@
         });
     });
 
-    // Старт: версия, резервная копия и первая проверка обновлений.
-    callXS('DUP_info', [], function (r) {
-        if (r.ok) {
-            if (isValidVersion(String(r.version || ''))) PANEL_VER = String(r.version);
-            el('ver').textContent = 'v' + PANEL_VER;
-            el('ae').textContent = '[AE ' + r.ae + ']';
-        }
+    // Старт: сначала сверяем версию движка с version.json на диске. Если в памяти AE
+    // остался старый JSX (например, прошлая перезагрузка окна прошла без движка) —
+    // жёстко догружаем JSXBIN сами, до первой проверки имён.
+    function getDiskPanelVersion() {
+        try {
+            var ctx = getUpdaterContext();
+            var p = panelPath(ctx, panelRoot(ctx), 'version.json');
+            var vj = JSON.parse(ctx.fs.readFileSync(p, 'utf8'));
+            if (vj && isValidVersion(String(vj.version || ''))) return String(vj.version);
+        } catch (ignore) {}
+        return PANEL_VER;
+    }
+
+    function startPanelUi(info) {
+        el('ver').textContent = 'v' + PANEL_VER;
+        if (info && info.ok && info.ae) el('ae').textContent = '[AE ' + info.ae + ']';
         if (UPDATE_API_BASE) {
             lastCheckAt = Date.now();
             checkUpdates(true);
@@ -1405,7 +1483,39 @@
         syncBackupButton();
         maybeShowUpdateNotes();
         refresh();
-    });
+    }
+
+    function bootPanel(attempt) {
+        var diskVer = getDiskPanelVersion();
+        if (diskVer !== PANEL_VER && isValidVersion(diskVer)) PANEL_VER = diskVer;
+        callXS('DUP_info', [], function (r) {
+            if (r && r.ok && String(r.version || '') === PANEL_VER) {
+                startPanelUi(r);
+                return;
+            }
+            var detail = (r && r.ok) ? ('в памяти v' + r.version + ', на диске v' + PANEL_VER) : ((r && r.error) || 'нет ответа DUP_info');
+            if (attempt >= 3) {
+                setStatus('Движок панели не удалось перезагрузить (' + detail + '). Закройте и откройте панель через Window → Extensions.', 'err');
+                startPanelUi(r && r.ok ? r : null);
+                return;
+            }
+            setStatus('Движок не совпадает с файлами (' + detail + ') — жёстко перезагружаю движок…', 'busy');
+            var jsxPath = null;
+            try {
+                var ctx = getUpdaterContext();
+                jsxPath = panelPath(ctx, panelRoot(ctx), 'jsx/dupcheck.jsxbin').replace(/\\/g, '/');
+            } catch (ePath) {}
+            if (!jsxPath) {
+                startPanelUi(r && r.ok ? r : null);
+                return;
+            }
+            loadEngineVerified(jsxPath, PANEL_VER, function () {
+                setTimeout(function () { bootPanel(attempt + 1); }, 100);
+            });
+        });
+    }
+
+    bootPanel(0);
     // окно панели получает фокус при переключении на неё в AE
     window.addEventListener('focus', function () {
         if (!UPDATE_API_BASE) return;

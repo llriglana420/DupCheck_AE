@@ -5,6 +5,7 @@ const vm = require('vm');
 
 const project = path.resolve(__dirname, '..');
 const mainSource = fs.readFileSync(path.join(project, 'main.js'), 'utf8');
+const expectedVersion = JSON.parse(fs.readFileSync(path.join(project, 'version.json'), 'utf8')).version;
 
 const elements = {};
 function element(id) {
@@ -55,7 +56,7 @@ CSInterface.prototype.evalScript = function (script, callback) {
     const args = m[2].trim() ? vm.runInNewContext('[' + m[2] + ']', {}) : [];
     xsCalls.push({ fn: fn, args: args });
     let resp = { ok: true };
-    if (fn === 'DUP_info') resp = { ok: true, version: '1.3.3a', ae: '26.0' };
+    if (fn === 'DUP_info') resp = { ok: true, version: expectedVersion, ae: '26.0' };
     else if (fn === 'DUP_scanFiles') resp = lastScan;
     else if (fn === 'DUP_testNameTemplate') resp = { ok: true, suggested: 'GAME_test_asset_v01', issues: [], presetName: 'Игровой' };
     else if (fn === 'DUP_check') resp = { ok: false, empty: true };

@@ -61,6 +61,9 @@ function createHarness(options) {
     let activeBranch = 'main';
     let shaSequence = 0;
     const engineReloads = [];
+    const replacedUrls = [];
+    let mockEngineVer = options.engineVersion || currentVersion;
+    let staleEngineReloadsLeft = options.staleReloads || 0;
     writePanel(root, currentVersion, 'old');
     const oldSnapshot = snapshot(root);
 
@@ -153,16 +156,28 @@ function createHarness(options) {
     function CSInterface() {}
     CSInterface.prototype.getSystemPath = function () { return options.fileUri ? 'file:\\' + root : root; };
     CSInterface.prototype.evalScript = function (script, callback) {
-        if (script.indexOf('try { $.evalFile(') === 0) {
+        if (script.indexOf('$.evalFile(') !== -1) {
             engineReloads.push(script);
-            setTimeout(function () { callback('ok'); }, 0);
+            setTimeout(function () {
+                if (staleEngineReloadsLeft > 0) {
+                    staleEngineReloadsLeft--;
+                    callback('OK:' + currentVersion);
+                    return;
+                }
+                try {
+                    mockEngineVer = JSON.parse(fs.readFileSync(filePath(root, 'version.json'), 'utf8')).version;
+                    callback('OK:' + mockEngineVer);
+                } catch (e) {
+                    callback('ERR:' + e.message);
+                }
+            }, 0);
             return;
         }
         const match = script.match(/^([A-Za-z0-9_]+)\(([\s\S]*)\)$/);
         assert(match, 'Некорректный evalScript: ' + script);
         const fn = match[1];
         const responses = {
-            DUP_info: { ok: true, version: currentVersion, ae: '26.0' },
+            DUP_info: { ok: true, version: mockEngineVer, ae: '26.0' },
             DUP_check: { ok: false, empty: true, scope: 'active', hint: 'Тестовый проект.' }
         };
         setTimeout(function () {
@@ -176,7 +191,11 @@ function createHarness(options) {
         return require(name);
     }
     const window = {
-        location: { pathname: '/index.html', reload: function () { reloadCount++; } },
+        location: {
+            pathname: '/index.html',
+            reload: function () { reloadCount++; },
+            replace: function (url) { replacedUrls.push(String(url)); reloadCount++; }
+        },
         require: options.nodeMode === 'cep_node' ? undefined : nodeRequire,
         cep_node: options.nodeMode === 'cep_node' ? { require: nodeRequire } : undefined,
         localStorage: {
@@ -213,6 +232,7 @@ function createHarness(options) {
         },
         reloadCount: function () { return reloadCount; },
         engineReloads: engineReloads,
+        replacedUrls: replacedUrls,
         fire: function (id) {
             assert(elements[id] && elements[id].listeners.click, 'Нет click-обработчика: ' + id);
             elements[id].listeners.click();
@@ -247,6 +267,7 @@ async function testSuccessAndRollback() {
         await waitFor(function () { return h.reloadCount() === 1; }, 'перезагрузка CEP после обновления');
         assert.strictEqual(h.engineReloads.length, 1, 'JSXBIN должен быть загружен перед перезагрузкой CEP');
         assert(h.engineReloads[0].includes('jsx/dupcheck.jsxbin'), 'В reload должен передаваться JSXBIN');
+        assert(h.replacedUrls.length === 1 && /index\.html\?_=\d+$/.test(h.replacedUrls[0]), 'Окно перезагружается через cache-buster URL: ' + JSON.stringify(h.replacedUrls));
 
         h.fire('rollbackBtn');
         await waitFor(function () { return h.elements.status.textContent.indexOf('Откат выполнен') === 0; }, 'ручной откат');
@@ -446,6 +467,47 @@ async function testChannelSwitch() {
     }
 }
 
+async function testHardReloadRetriesOnStaleEngine() {
+    const h = createHarness({
+        remoteVersion: '1.3.4',
+        currentVersion: '1.3.3',
+        staleReloads: 1,
+        nodeMode: 'cep_node',
+        fileUri: true
+    });
+    try {
+        await waitFor(function () { return h.elements.updBanner.style.display !== 'none'; }, 'баннер 1.3.4');
+        h.fire('updBtn');
+        await waitFor(function () { return h.reloadCount() === 1; }, 'перезагрузка окна после повторной загрузки движка');
+        assert.strictEqual(h.engineReloads.length, 2, 'При ответе со старой версией движок загружается повторно');
+        assert(h.engineReloads[0].indexOf('$.global.AE_DUP_LAST_ST = null') !== -1, 'Перед загрузкой сбрасываются кэши $.global');
+        assert(h.replacedUrls[0].indexOf('index.html?_=') !== -1, 'Перезагрузка окна идёт с cache-buster параметром');
+
+        const html = fs.readFileSync(path.join(project, 'index.html'), 'utf8');
+        assert(/<script src="main\.js\?v=[^"]+"><\/script>/.test(html), 'index.html подключает main.js с cache-buster версией');
+        assert(html.includes('http-equiv="Cache-Control"'), 'В index.html отключён кэш CEF через meta-тег');
+    } finally {
+        h.cleanup();
+    }
+}
+
+async function testStartupEngineSelfHeal() {
+    const h = createHarness({
+        remoteVersion: '1.3.3',
+        currentVersion: '1.3.3',
+        engineVersion: '1.3.2',
+        storageSeed: { 'dupcheck.updateChannel': 'main' }
+    });
+    try {
+        await waitFor(function () { return h.engineReloads.length >= 1 && h.elements.ver.textContent === 'v1.3.3'; }, 'автоматическая догрузка движка при старте');
+        assert.strictEqual(h.elements.ver.textContent, 'v1.3.3', 'После догрузки в шапке версия с диска');
+        assert.strictEqual(h.reloadCount(), 0, 'Самолечение движка при старте не требует перезагрузки окна');
+        await waitFor(function () { return h.elements.status.textContent.indexOf('Движок') !== 0; }, 'после догрузки запущен обычный статус панели');
+    } finally {
+        h.cleanup();
+    }
+}
+
 (async function () {
     await testSuccessAndRollback();
     await testDownloadFailure();
@@ -455,6 +517,8 @@ async function testChannelSwitch() {
     await testUpdateNotesWindow();
     await testAtomFallback();
     await testChannelSwitch();
+    await testHardReloadRetriesOnStaleEngine();
+    await testStartupEngineSelfHeal();
     console.log('OK: SHA-пакет, Atom fallback, каналы Stable/Beta, обновление, откат, версии и окно.');
 })().catch(function (error) {
     console.error(error.stack || error);
