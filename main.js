@@ -17,7 +17,7 @@
 
     // ==================== обновления с GitHub ====================
     var UPDATE_BASE = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE/main';
-    var PANEL_VER = '1.2.3';
+    var PANEL_VER = '1.2.4';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -65,7 +65,7 @@
 
     // действие по типу метки — короткий глагол вместо названия цвета
     var ACT = {
-        red: 'Удалить', purple: 'Переименовать', yellow: 'Проверить',
+        red: 'Дубль', purple: 'Плохое имя', yellow: 'Проверить',
         orange: 'Проверить', cyan: 'Сверить', ok: 'Оставить',
         renamed: 'Готово', err: 'Ошибка'
     };
@@ -541,6 +541,37 @@
         });
     }
 
+    // После замены файлов загружаем JSXBIN вручную и перезагружаем CEP-страницу.
+    // Простого location.reload() недостаточно, если ExtendScript уже кэшировал JSX.
+    function restartCepPanel(message) {
+        setStatus(message + ' Перезапускаю панель CEP…', 'busy');
+        var done = false;
+        function reloadPage() {
+            if (done) return;
+            done = true;
+            if (window.location && typeof window.location.reload === 'function') {
+                window.location.reload();
+                return;
+            }
+            setBusy(false);
+            setStatus(message + ' Перезагрузите панель вручную через меню CEP.', '');
+        }
+
+        var timer = setTimeout(reloadPage, 1500);
+        try {
+            var ctx = getUpdaterContext();
+            var jsxPath = panelPath(ctx, panelRoot(ctx), 'jsx/dupcheck.jsxbin').replace(/\\/g, '/');
+            var script = 'try { $.evalFile(' + JSON.stringify(jsxPath) + '); } catch (e) {}';
+            cs.evalScript(script, function () {
+                clearTimeout(timer);
+                reloadPage();
+            });
+        } catch (e) {
+            clearTimeout(timer);
+            reloadPage();
+        }
+    }
+
     // Пакет скачивается в %TEMP%, затем Node.js создаёт бэкап и заменяет
     // файлы. Если замена прервалась, уже изменённые файлы восстанавливаются.
     function runUpdate() {
@@ -626,7 +657,7 @@
                 el('ver').textContent = 'v' + PANEL_VER;
                 el('updBanner').style.display = 'none';
                 setBusy(false);
-                setStatus('Обновлено до ' + PANEL_VER + '. Полностью перезапустите After Effects.');
+                restartCepPanel('Обновлено до ' + PANEL_VER + '.');
             }
 
             var idx = 0;
@@ -717,7 +748,7 @@
         pendingUpdate = null;
         el('updBanner').style.display = 'none';
         setBusy(false);
-        setStatus('Откат выполнен (' + UPDATE_FILES.length + ' файлов). Полностью перезапустите After Effects.');
+        restartCepPanel('Откат выполнен (' + UPDATE_FILES.length + ' файлов).');
     }
 
     el('checkUpdBtn').addEventListener('click', function () { checkUpdates(false); });
