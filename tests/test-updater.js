@@ -112,7 +112,10 @@ function createHarness(options) {
                 const expectedRaw = rawRoot + '/' + activeSha + '/';
                 if (cleanUrl === apiBase + '/commits/main') {
                     res.statusCode = 200;
-                    body = JSON.stringify({ sha: activeSha });
+                    body = options.badApiResponse ? options.badApiResponse : JSON.stringify({ sha: activeSha });
+                } else if (cleanUrl.indexOf('https://github.com/llriglana420/DupCheck_AE/commits/main.atom') === 0) {
+                    res.statusCode = 200;
+                    body = '<feed><entry><id>tag:github.com,2008:Grit::Commit/' + activeSha + '</id></entry></feed>';
                 } else if (cleanUrl.indexOf(expectedRaw) !== 0) {
                     res.statusCode = 404;
                 } else {
@@ -342,6 +345,23 @@ async function testUpdateNotesWindow() {
     }
 }
 
+async function testAtomFallback() {
+    const h = createHarness({
+        remoteVersion: '1.3.1b',
+        currentVersion: '1.3.1a',
+        badApiResponse: JSON.stringify({ message: 'нестандартный JSON без sha' })
+    });
+    try {
+        await waitFor(function () { return h.elements.updBanner.style.display !== 'none'; }, 'баннер через Atom fallback');
+        assert(h.requests.some(function (u) { return u.indexOf('commits/main.atom') !== -1; }), 'Atom-фид должен быть использован при пустом sha в API');
+        h.fire('updBtn');
+        await waitFor(function () { return h.elements.status.textContent.indexOf('Обновлено до 1.3.1b.') === 0; }, 'установка через Atom fallback');
+        assert.strictEqual(JSON.parse(fs.readFileSync(filePath(h.root, 'version.json'), 'utf8')).version, '1.3.1b');
+    } finally {
+        h.cleanup();
+    }
+}
+
 (async function () {
     await testSuccessAndRollback();
     await testDownloadFailure();
@@ -349,7 +369,8 @@ async function testUpdateNotesWindow() {
     await testPrereleaseSequence();
     await testPrereleaseRejectsOlderAndInvalid();
     await testUpdateNotesWindow();
-    console.log('OK: SHA-пакет, обновление, откат, версии a → b → финал и окно «Что нового».');
+    await testAtomFallback();
+    console.log('OK: SHA-пакет, Atom fallback, обновление, откат, версии и окно «Что нового».');
 })().catch(function (error) {
     console.error(error.stack || error);
     process.exit(1);

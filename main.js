@@ -641,23 +641,48 @@
 
     // Сначала получаем SHA коммита из GitHub API, затем берём version.json и файлы
     // только из raw/<sha>/... — без кэша ветки main и без смешивания версий файлов.
+    function loadRemotePackageAtSha(sha, cb) {
+        var base = UPDATE_RAW_ROOT + '/' + sha;
+        httpGet(base + '/version.json', function (vErr, versionText) {
+            if (vErr) { cb('version.json по SHA: ' + vErr, null); return; }
+            var info;
+            try { info = parseUpdateInfo(versionText); }
+            catch (e) { cb(e.message, null); return; }
+            cb(null, { info: info, base: base, sha: sha });
+        });
+    }
+
     function fetchRemotePackage(cb) {
         httpGet(UPDATE_API_BASE + '/commits/main', function (err, txt) {
-            if (err) { cb('GitHub API: ' + err, null); return; }
-            var data, sha = '';
-            try { data = JSON.parse(txt); sha = String(data.sha || ''); } catch (e) {
-                cb('GitHub API вернул некорректный ответ.', null); return;
+            var data, sha = '', reason = '';
+            if (!err) {
+                try { data = JSON.parse(txt); }
+                catch (e) { reason = 'ответ не JSON'; }
+                if (data && typeof data === 'object') {
+                    if (data.sha) sha = String(data.sha);
+                    else if (data.object && data.object.sha) sha = String(data.object.sha);
+                    if (data.message) reason = String(data.message);
+                }
+                sha = sha.replace(/^\s+|\s+$/g, '');
+                if (/^[0-9a-f]{40}$/i.test(sha)) {
+                    loadRemotePackageAtSha(sha, cb);
+                    return;
+                }
+                if (!reason) reason = 'нет SHA: ' + String(txt || '').slice(0, 160);
+            } else {
+                reason = String(err);
             }
-            if (!/^[0-9a-f]{40}$/i.test(sha)) {
-                cb('GitHub API не вернул SHA коммита.', null); return;
-            }
-            var base = UPDATE_RAW_ROOT + '/' + sha;
-            httpGet(base + '/version.json', function (vErr, versionText) {
-                if (vErr) { cb('version.json по SHA: ' + vErr, null); return; }
-                var info;
-                try { info = parseUpdateInfo(versionText); }
-                catch (e) { cb(e.message, null); return; }
-                cb(null, { info: info, base: base, sha: sha });
+
+            // Резерв без GitHub API: первый коммит в публичном Atom-фиде ветки main.
+            var atomUrl = 'https://github.com/llriglana420/DupCheck_AE/commits/main.atom';
+            httpGet(atomUrl, function (aErr, xml) {
+                var m = aErr ? null : String(xml || '').match(/Commit\/([0-9a-f]{40})|commit\/([0-9a-f]{40})/i);
+                var atomSha = m ? (m[1] || m[2]) : '';
+                if (atomSha && /^[0-9a-f]{40}$/i.test(atomSha)) {
+                    loadRemotePackageAtSha(atomSha, cb);
+                    return;
+                }
+                cb('GitHub API: ' + reason + '; резерв Atom: ' + (aErr || 'SHA не найден'), null);
             });
         });
     }
