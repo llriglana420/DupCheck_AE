@@ -17,7 +17,7 @@
 
     // ==================== обновления с GitHub ====================
     var UPDATE_BASE = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE/main';
-    var PANEL_VER = '1.3.0a';
+    var PANEL_VER = '1.3.0';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
