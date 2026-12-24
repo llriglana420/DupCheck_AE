@@ -313,9 +313,13 @@ async function testHardReloadRetriesOnStaleEngine() {
 
         const html = fs.readFileSync(path.join(project, 'index.html'), 'utf8');
         assert(/<script src="main\.js\?v=[^"]+"><\/script>/.test(html), 'index.html подключает main.js с cache-buster версией');
-        assert(/<script src="ui-bundle\.js\?v=[^"]+"><\/script>/.test(html), 'index.html подключает ui-bundle.js с cache-buster версией');
+        assert(html.indexOf('src="ui-bundle.js') === -1, 'index.html не ссылается на отдельный ui-bundle.js — UI внутри main.js');
         assert(html.includes('http-equiv="Cache-Control"'), 'В index.html отключён кэш CEF через meta-тег');
-        assert(manifest.files.indexOf('ui-bundle.js') !== -1, 'ui-bundle.js входит в список файлов самообновления version.json');
+        assert.deepStrictEqual(manifest.files, [
+            'CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'
+        ], 'version.json.files строго равен прежним 6 файлам — совместимость со старыми апдейтерами');
+        const combinedMain = fs.readFileSync(path.join(project, 'main.js'), 'utf8');
+        assert(combinedMain.includes('window.DUP_UI'), 'Собранный main.js включает в себя React/Motion UI');
     } finally {
         h.cleanup();
     }
@@ -354,7 +358,7 @@ const steps = [
 
     }
     clearTimeout(watchdog);
-    console.log('OK: jsdom + React UI — SHA-пакет (включая ui-bundle.js), каналы, обновление, откат, стабильный возврат, перезагрузка движка и окно новостей.');
+    console.log('OK: jsdom + React UI — SHA-пакет (6 прежних файлов, React UI внутри main.js), каналы, обновление, откат, стабильный возврат, перезагрузка движка и окно новостей.');
     process.exit(0);
 })().catch(function (error) {
     console.error(error.stack || error);

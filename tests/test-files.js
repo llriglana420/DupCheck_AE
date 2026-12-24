@@ -214,6 +214,7 @@ assert(main.includes("callXS('DUP_testNameTemplate'"), 'main.js не вызыв�
 assert(main.includes("callXS('DUP_savePresetText'"), 'main.js не вызывает экспорт пресета');
 assert(main.includes("callXS('DUP_openPresetText'"), 'main.js не вызывает импорт пресета');
 assert(main.includes("callXS('DUP_revealProjectItem'"), 'main.js не вызывает переход в Project');
-assert(html.includes('ui-bundle.js'), 'index.html не подключает ui-bundle.js');
+assert(html.indexOf('src="ui-bundle.js') === -1, 'index.html не должен подключать отдельный ui-bundle.js');
+assert(main.includes('window.DUP_UI'), 'Собранный main.js должен включать React UI (window.DUP_UI)');
 
 console.log('OK: вкладка «Файлы» — шаблоны, пресеты, гомоглифы, уровни важности, read-only режим и переход.');

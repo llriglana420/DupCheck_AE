@@ -92,10 +92,11 @@ ru.local.dupcheck.panel/
 
 ## Архитектура UI (с 1.3.5a)
 
-- Интерфейс панели написан на **React 18 + Motion (`motion/react`)**: исходник в `src/panel-ui.jsx`, сборка `esbuild` в один локальный IIFE-файл `ui-bundle.js` (`scripts/build-ui.js`).
-- `main.js` — хост-контроллер и мост к ExtendScript (`DUP_*`): самообновление, каналы, бэкап, «На стабильную» и хранение пресетов остаются в нём, а React отрисовывает DOM и анимации.
-- `ui-bundle.js` входит в `version.json.files` и `UPDATE_FILES`, поэтому скачивается самообновлением вместе с остальными файлами панели. Внешние CDN не используются.
-- Сборка бандла после правки `src/panel-ui.jsx`:
+- Интерфейс панели написан на **React 18 + Motion (`motion/react`)**: исходник в `src/panel-ui.jsx`. Мост к ExtendScript, самообновлению и пресетам лежит в `src/host-bridge.js`.
+- Сборка командой `npm run build` (`scripts/build-ui.js`) упаковывает `src/panel-ui.jsx` через `esbuild` и **склеивает вместе с `src/host-bridge.js` в единый итоговый `main.js`**.
+- Почему один `main.js`, а не отдельный `ui-bundle.js`: все прежние версии панели при проверке обновлений принимают в `version.json` строго **те же 6 файлов** и не скачивают дополнительные. Встраивая UI в `main.js` (один из 6 файлов), мы сохраняем самообновление со всех старых установок без ручной переустановки.
+- `src/host-bridge.js` — мост к ExtendScript (`DUP_*`): самообновление, каналы, бэкап, «На стабильную» и хранение пресетов; React из `src/panel-ui.jsx` отрисовывает DOM и анимации. Внешние CDN не используются.
+- Перед сборкой бандла или тестами UI:
   `npm install` (первый раз, создаёт локальный `node_modules` — он в `.gitignore`)
   `npm run build`
-- Автотесты (`test-updater.js` и `test-presets-ui.js`) поднимают настоящий React DOM через `jsdom` (`tests/helpers/panel-harness.js`). После правок `src/panel-ui.jsx` сначала выполните `npm run build`, затем `npm test`.
+- После любой правки `src/panel-ui.jsx` или `src/host-bridge.js` нужно выполнить `npm run build`, чтобы обновить итоговый `main.js`, и прогнать `npm test`.

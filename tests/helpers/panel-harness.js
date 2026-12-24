@@ -12,7 +12,6 @@ const rawRoot = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
 const apiBase = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
 
 const mainSource = fs.readFileSync(path.join(project, 'main.js'), 'utf8');
-const uiBundleSource = fs.readFileSync(path.join(project, 'ui-bundle.js'), 'utf8');
 const csInterfaceSource = fs.readFileSync(path.join(project, 'CSInterface.js'), 'utf8');
 const indexHtml = fs.readFileSync(path.join(project, 'index.html'), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(path.join(project, 'version.json'), 'utf8'));
@@ -256,7 +255,6 @@ async function createHarness(options) {
 
     window.eval(csInterfaceSource);
     window.CSInterface = MockCSInterface; // мок поверх реального CSInterface.js
-    window.eval(uiBundleSource);
     window.eval(mainSource);
 
     // Дожидаемся монтирования корневых контролов React.
