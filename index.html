@@ -133,6 +133,28 @@
   .fsub { margin-top: 3px; color: #929292; font-size: 11px; overflow-wrap: anywhere; }
   .fissue { margin-top: 3px; font-size: 11px; color: #d0a7ff; overflow-wrap: anywhere; }
   .fissue.red { color: #ff8587; }
+  .fissue.warn { color: #d0a7ff; }
+  .lvlTag { font-size: 10px; padding: 0 4px; border-radius: 3px; margin-right: 4px; }
+  .lvlTag.error { background: #5a2628; color: #ff9a9c; }
+  .lvlTag.warning { background: #4a3b5e; color: #d8b4ff; }
+  .presetBox { flex: none; background: #22262b; border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; }
+  .presetHeadRow { gap: 5px; flex-wrap: wrap; }
+  .presetToggleBtn { background: none; border: none; color: #9db9ff; font-weight: 600; padding: 3px 2px; cursor: pointer; }
+  .presetPanel { max-height: 235px; overflow-y: auto; margin-top: 5px; padding-right: 3px; }
+  .presetPanel input[type="text"], .presetPanel select, .presetHeadRow input[type="text"], .presetHeadRow select {
+    background: #2e2e2e; color: #d6d6d6; border: 1px solid #3f3f3f; border-radius: 4px; padding: 3px 5px; font: inherit; font-size: 11px; }
+  .tplGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px 10px; font-size: 11px; color: #aaa; align-items: center; }
+  .tplGrid label { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .tplGrid label.chk { cursor: pointer; }
+  .tplPatternRow { grid-column: span 3; }
+  .tplPatternRow input { flex: 1; min-width: 120px; }
+  .ruleGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; margin-top: 6px; padding-top: 5px; border-top: 1px solid #333; }
+  .ruleRow { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #c5c5c5; }
+  .ruleRow .ruleName { flex: 1; cursor: pointer; }
+  .ruleRow select { background: #2e2e2e; color: #ccc; border: 1px solid #3f3f3f; border-radius: 3px; font-size: 10px; padding: 1px 3px; }
+  .presetActions, .testerRow { margin-top: 6px; gap: 6px; flex-wrap: wrap; }
+  .testerRow input { flex: 1; min-width: 160px; background: #2e2e2e; color: #d6d6d6; border: 1px solid #3f3f3f; border-radius: 4px; padding: 4px 7px; font: inherit; font-size: 11px; }
+  .testerResult { font-size: 11px; color: #bbb; margin-top: 4px; display: none; background: #1b1b1b; border: 1px solid #333; border-radius: 3px; padding: 5px 7px; max-height: 90px; overflow-y: auto; }
   .fempty { padding: 24px; text-align: center; color: #6fbf73; }
   .updateBar { flex: none; }
   .notesOverlay { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 50;
@@ -197,12 +219,71 @@
     <div class="row">
       <select id="fileFilter" title="Какие объекты показывать">
         <option value="issues">Только с замечаниями</option>
+        <option value="errors">Только с ошибками</option>
         <option value="all">Все объекты</option>
         <option value="footage">Только источники</option>
         <option value="comp">Только композиции</option>
       </select>
       <input id="fileSearch" type="text" placeholder="Поиск по имени или пути…" style="flex:1;min-width:150px;padding:5px 8px;background:#2e2e2e;color:#d6d6d6;border:1px solid #3f3f3f;border-radius:4px;font:inherit"/>
       <button id="fileScan">Обновить список</button>
+    </div>
+    <div id="presetBox" class="presetBox">
+      <div class="row presetHeadRow">
+        <button id="presetToggle" class="presetToggleBtn" type="button">▾ Шаблон и пресеты</button>
+        <span class="grow"></span>
+        <select id="presetSelect" title="Сохранённый профиль нейминга"></select>
+        <input id="presetName" type="text" placeholder="Имя пресета" style="width:115px"/>
+        <button id="presetSave" type="button" title="Сохранить текущие настройки в выбранный пресет">Сохранить</button>
+        <button id="presetNew" type="button" title="Создать новый пресет на основе текущих настроек">Новый</button>
+      </div>
+      <div id="presetPanel" class="presetPanel">
+        <div class="tplGrid">
+          <label>Префикс <input id="tplPrefix" type="text" maxlength="30"/></label>
+          <label>Разделитель <input id="tplSeparator" type="text" maxlength="3" style="width:52px"/></label>
+          <label class="chk"><input type="checkbox" id="tplUseType"/> Тип в имени</label>
+          <label>Тип <input id="tplTypeText" type="text" maxlength="30" style="width:80px"/></label>
+          <label class="chk"><input type="checkbox" id="tplIncludeVersion"/> Версия</label>
+          <label>Разрядов
+            <select id="tplVersionDigits">
+              <option value="2">2 (v01)</option>
+              <option value="3">3 (v001)</option>
+              <option value="4">4 (v0001)</option>
+              <option value="5">5 (v00001)</option>
+            </select>
+          </label>
+          <label>Регистр
+            <select id="tplCaseMode">
+              <option value="keep">Как в имени</option>
+              <option value="lower">нижний регистр</option>
+              <option value="upper">ВЕРХНИЙ РЕГИСТР</option>
+              <option value="title">Title Case</option>
+            </select>
+          </label>
+          <label class="tplPatternRow">Свой regex <input id="tplPattern" type="text" placeholder="^[A-Z]+_.*$"/></label>
+        </div>
+                <div id="ruleList" class="ruleGrid">
+          <div class="ruleRow"><label class="ruleName" for="ruleToggle_dirty"><input type="checkbox" id="ruleToggle_dirty"/> Дефекты имён (пробелы, символы)</label><select id="ruleLevel_dirty" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
+          <div class="ruleRow"><label class="ruleName" for="ruleToggle_copyMarkers"><input type="checkbox" id="ruleToggle_copyMarkers"/> Маркеры копий (copy, final, (1))</label><select id="ruleLevel_copyMarkers" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
+          <div class="ruleRow"><label class="ruleName" for="ruleToggle_duplicates"><input type="checkbox" id="ruleToggle_duplicates"/> Одинаковые имена в Project</label><select id="ruleLevel_duplicates" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
+          <div class="ruleRow"><label class="ruleName" for="ruleToggle_extensionMismatch"><input type="checkbox" id="ruleToggle_extensionMismatch"/> Несовпадение расширений</label><select id="ruleLevel_extensionMismatch" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
+          <div class="ruleRow"><label class="ruleName" for="ruleToggle_homoglyphs"><input type="checkbox" id="ruleToggle_homoglyphs"/> Кириллица внутри латиницы</label><select id="ruleLevel_homoglyphs" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
+          <div class="ruleRow"><label class="ruleName" for="ruleToggle_versionFormat"><input type="checkbox" id="ruleToggle_versionFormat"/> Число разрядов версии</label><select id="ruleLevel_versionFormat" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
+          <div class="ruleRow"><label class="ruleName" for="ruleToggle_template"><input type="checkbox" id="ruleToggle_template"/> Отклонение от шаблона</label><select id="ruleLevel_template" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
+          <div class="ruleRow"><label class="ruleName" for="ruleToggle_pattern"><input type="checkbox" id="ruleToggle_pattern"/> Свой regex-шаблон</label><select id="ruleLevel_pattern" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
+        </div>
+        <div class="row presetActions">
+          <button id="presetApply" class="primary" type="button">Применить и проверить</button>
+          <button id="presetExport" type="button">Экспорт JSON</button>
+          <button id="presetImport" type="button">Импорт JSON</button>
+          <span class="grow"></span>
+          <span class="filesMeta">Имена не меняются — только предпросмотр</span>
+        </div>
+        <div class="row testerRow">
+          <input id="templateTestInput" type="text" placeholder="Проверить имя, например: PRJ_hero_v01"/>
+          <button id="templateTestBtn" type="button">Тестер</button>
+        </div>
+        <div id="templateTestResult" class="testerResult"></div>
+      </div>
     </div>
     <div id="fileStatus">В этом режиме имена и файлы не изменяются.</div>
     <div id="fileReport"></div>

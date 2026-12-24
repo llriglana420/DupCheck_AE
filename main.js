@@ -18,7 +18,7 @@
     // ==================== обновления с GitHub ====================
     var UPDATE_RAW_ROOT = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
     var UPDATE_API_BASE = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
-    var PANEL_VER = '1.3.2';
+    var PANEL_VER = '1.3.3a';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -40,6 +40,13 @@
         el('updSkip').disabled = b;
         el('rollbackBtn').disabled = b || !backupAvailable;
         el('fileScan').disabled = b;
+        el('presetApply').disabled = b;
+        el('presetSave').disabled = b;
+        el('presetNew').disabled = b;
+        el('presetExport').disabled = b;
+        el('presetImport').disabled = b;
+        el('presetSelect').disabled = b;
+        el('templateTestBtn').disabled = b;
         el('updateChannel').disabled = b;
         el('tabLayersBtn').disabled = b;
         el('tabFilesBtn').disabled = b;
@@ -332,6 +339,155 @@
     // ==================== вкладка «Файлы» ====================
     var fileData = null;
     var filesLoaded = false;
+    var PRESETS_KEY = 'dupcheck.namingPresets.v1';
+    var ACTIVE_PRESET_KEY = 'dupcheck.activeNamingPreset';
+    var namingPresets = [];
+    var activePresetId = 'default';
+    var presetPanelOpen = true;
+
+    var RULE_DEFS = [
+        { key: 'dirty', label: 'Дефекты имён (пробелы, символы)' },
+        { key: 'copyMarkers', label: 'Маркеры копий (copy, final, (1))' },
+        { key: 'duplicates', label: 'Одинаковые имена в Project' },
+        { key: 'extensionMismatch', label: 'Несовпадение расширений' },
+        { key: 'homoglyphs', label: 'Кириллица внутри латиницы' },
+        { key: 'versionFormat', label: 'Число разрядов версии' },
+        { key: 'template', label: 'Отклонение от шаблона' },
+        { key: 'pattern', label: 'Свой regex-шаблон' }
+    ];
+
+    function defaultUiPreset() {
+        var rules = {}, levels = {};
+        for (var i = 0; i < RULE_DEFS.length; i++) {
+            var k = RULE_DEFS[i].key;
+            rules[k] = (k !== 'pattern');
+            levels[k] = (k === 'duplicates' || k === 'pattern') ? 'error' : 'warning';
+        }
+        return {
+            id: 'default',
+            name: 'Основной',
+            prefix: 'PRJ',
+            separator: '_',
+            useType: true,
+            typeText: 'asset',
+            includeVersion: true,
+            versionDigits: 3,
+            caseMode: 'keep',
+            pattern: '^[A-Z]+_[a-z0-9]+_asset_v\\d{3}$',
+            rules: rules,
+            levels: levels
+        };
+    }
+
+    function normalizeUiPreset(input) {
+        var d = defaultUiPreset(), out = defaultUiPreset(), k, i;
+        if (input && typeof input === 'object') {
+            if (input.id != null && String(input.id).length) out.id = String(input.id).slice(0, 80);
+            if (input.name != null && String(input.name).length) out.name = String(input.name).slice(0, 80);
+            if (input.prefix != null) out.prefix = String(input.prefix).slice(0, 30);
+            if (input.separator != null) out.separator = String(input.separator).slice(0, 3);
+            if (typeof input.useType === 'boolean') out.useType = input.useType;
+            if (input.typeText != null) out.typeText = String(input.typeText).slice(0, 30);
+            if (typeof input.includeVersion === 'boolean') out.includeVersion = input.includeVersion;
+            var vd = parseInt(input.versionDigits, 10);
+            if (!isNaN(vd)) out.versionDigits = Math.max(2, Math.min(5, vd));
+            if (input.caseMode === 'keep' || input.caseMode === 'lower' || input.caseMode === 'upper' || input.caseMode === 'title') out.caseMode = input.caseMode;
+            if (input.pattern != null) out.pattern = String(input.pattern).slice(0, 200);
+            if (input.rules && typeof input.rules === 'object') {
+                for (k in d.rules) {
+                    if (d.rules.hasOwnProperty(k) && typeof input.rules[k] === 'boolean') out.rules[k] = input.rules[k];
+                }
+            }
+            if (input.levels && typeof input.levels === 'object') {
+                for (k in d.levels) {
+                    if (d.levels.hasOwnProperty(k) && (input.levels[k] === 'warning' || input.levels[k] === 'error')) out.levels[k] = input.levels[k];
+                }
+            }
+        }
+        for (i = 0; i < RULE_DEFS.length; i++) {
+            if (!out.levels[RULE_DEFS[i].key]) out.levels[RULE_DEFS[i].key] = 'warning';
+        }
+        return out;
+    }
+
+    function findPresetById(id) {
+        for (var i = 0; i < namingPresets.length; i++) {
+            if (namingPresets[i].id === id) return namingPresets[i];
+        }
+        return null;
+    }
+
+    function saveNamingPresets() {
+        storeSet(PRESETS_KEY, JSON.stringify(namingPresets));
+        storeSet(ACTIVE_PRESET_KEY, activePresetId);
+    }
+
+    function loadNamingPresets() {
+        var list = null;
+        try { list = JSON.parse(storeGet(PRESETS_KEY) || 'null'); } catch (e) { list = null; }
+        namingPresets = [];
+        if (list && list.length) {
+            for (var i = 0; i < list.length; i++) {
+                var p = normalizeUiPreset(list[i]);
+                if (!findPresetById(p.id)) namingPresets.push(p);
+            }
+        }
+        if (!namingPresets.length) namingPresets.push(defaultUiPreset());
+        activePresetId = storeGet(ACTIVE_PRESET_KEY) || namingPresets[0].id;
+        if (!findPresetById(activePresetId)) activePresetId = namingPresets[0].id;
+    }
+
+    function writePresetForm(p) {
+        p = normalizeUiPreset(p);
+        el('presetName').value = p.name;
+        el('tplPrefix').value = p.prefix;
+        el('tplSeparator').value = p.separator;
+        el('tplUseType').checked = p.useType;
+        el('tplTypeText').value = p.typeText;
+        el('tplIncludeVersion').checked = p.includeVersion;
+        el('tplVersionDigits').value = String(p.versionDigits);
+        el('tplCaseMode').value = p.caseMode;
+        el('tplPattern').value = p.pattern;
+        for (var i = 0; i < RULE_DEFS.length; i++) {
+            var rk = RULE_DEFS[i].key;
+            el('ruleToggle_' + rk).checked = !!p.rules[rk];
+            el('ruleLevel_' + rk).value = p.levels[rk] || 'warning';
+        }
+    }
+
+    function readRulesFromForm(p) {
+        for (var i = 0; i < RULE_DEFS.length; i++) {
+            var rk = RULE_DEFS[i].key;
+            p.rules[rk] = !!el('ruleToggle_' + rk).checked;
+            p.levels[rk] = el('ruleLevel_' + rk).value === 'error' ? 'error' : 'warning';
+        }
+        return p;
+    }
+
+    function currentFormPreset() {
+        var p = normalizeUiPreset({
+            id: activePresetId,
+            name: String(el('presetName').value || '').replace(/^\s+|\s+$/g, '') || 'Без имени',
+            prefix: el('tplPrefix').value,
+            separator: el('tplSeparator').value,
+            useType: el('tplUseType').checked,
+            typeText: el('tplTypeText').value,
+            includeVersion: el('tplIncludeVersion').checked,
+            versionDigits: parseInt(el('tplVersionDigits').value, 10),
+            caseMode: el('tplCaseMode').value,
+            pattern: el('tplPattern').value
+        });
+        return readRulesFromForm(p);
+    }
+
+    function fillPresetSelect() {
+        var sel = el('presetSelect'), html = '';
+        for (var i = 0; i < namingPresets.length; i++) {
+            html += '<option value="' + esc(namingPresets[i].id) + '">' + esc(namingPresets[i].name) + '</option>';
+        }
+        sel.innerHTML = html;
+        sel.value = activePresetId;
+    }
 
     function setFileStatus(text, isError) {
         el('fileStatus').textContent = text;
@@ -340,10 +496,17 @@
 
     function fileMatchesFilter(item, filterValue, query) {
         if (filterValue === 'issues' && !item.hasIssues) return false;
+        if (filterValue === 'errors') {
+            var hasErr = false;
+            for (var j = 0; j < (item.issues || []).length; j++) {
+                if (item.issues[j].level === 'error') hasErr = true;
+            }
+            if (!hasErr) return false;
+        }
         if (filterValue === 'footage' && item.type !== 'footage') return false;
         if (filterValue === 'comp' && item.type !== 'comp') return false;
         if (!query) return true;
-        var hay = [item.name, item.fileName, item.filePath, item.folder, (item.layerNames || []).join(' ')].join(' ').toLowerCase();
+        var hay = [item.name, item.fileName, item.filePath, item.folder, item.suggested, (item.layerNames || []).join(' ')].join(' ').toLowerCase();
         return hay.indexOf(query) !== -1;
     }
 
@@ -372,6 +535,9 @@
                 html += '<div class="fsub">Файл: <b>' + esc(it.fileName) + '</b>' +
                     (it.filePath ? ' · ' + esc(it.filePath) : '') + '</div>';
             }
+            if (it.suggested) {
+                html += '<div class="fsub">Предлагаемое имя: <b style="color:#8fd6a5">' + esc(it.suggested) + '</b> <span class="filesMeta">(предпросмотр, без переименования)</span></div>';
+            }
             if (it.folder) html += '<div class="fsub">Папка в Project: ' + esc(it.folder) + '</div>';
             if (it.layerNames && it.layerNames.length) {
                 var layersText = it.layerNames.join(', ') +
@@ -380,28 +546,34 @@
             }
             for (var j = 0; j < it.issues.length; j++) {
                 var issue = it.issues[j];
-                html += '<div class="fissue ' + (issue.cls === 'red' ? 'red' : '') + '">• ' + esc(issue.text) + '</div>';
+                var lvl = issue.level === 'error' ? 'error' : 'warning';
+                html += '<div class="fissue ' + (issue.cls === 'red' || lvl === 'error' ? 'red' : '') + '">• ' +
+                    '<span class="lvlTag ' + lvl + '">' + (lvl === 'error' ? 'Ошибка' : 'Внимание') + '</span>' +
+                    esc(issue.text) + '</div>';
             }
             html += '</div>';
         }
 
         if (!shown) {
-            var message = filterValue === 'issues' && !(fileData.items || []).length
+            var message = (filterValue === 'issues' || filterValue === 'errors') && !(fileData.items || []).length
                 ? 'В Project пока нет источников с файлами или композиций.'
-                : (filterValue === 'issues' ? 'Замечаний нет — показаны будут только объекты с проблемами. Можно выбрать «Все объекты».' : 'По текущему фильтру объектов нет.');
+                : (filterValue === 'issues' ? 'Замечаний нет — показаны будут только объекты с проблемами. Можно выбрать «Все объекты».' :
+                  (filterValue === 'errors' ? 'Объектов с уровнем «Ошибка» нет.' : 'По текущему фильтру объектов нет.'));
             html = '<div class="fempty">' + esc(message) + '</div>';
         }
         report.innerHTML = html;
         var c = fileData.counts || {};
-        setFileStatus('Объектов: ' + (c.items || 0) + ' · с замечаниями: ' + (c.flagged || 0) +
+        setFileStatus('Пресет: ' + (fileData.presetName || '—') + ' · объектов: ' + (c.items || 0) +
+            ' · с замечаниями: ' + (c.flagged || 0) + ' · с ошибками: ' + (c.errorItems || 0) +
             ' · источников: ' + (c.sources || 0) + ' · композиций: ' + (c.comps || 0) + ' · показано: ' + shown + '. Имена не изменялись.', false);
     }
 
     function scanFiles() {
         if (busy) return;
+        var preset = currentFormPreset();
         setBusy(true);
-        setFileStatus('Собираю имена источников и использования в композициях…', false);
-        callXS('DUP_scanFiles', [], function (r) {
+        setFileStatus('Проверяю имена по пресету «' + preset.name + '»…', false);
+        callXS('DUP_scanFiles', [JSON.stringify(preset)], function (r) {
             setBusy(false);
             if (!r || !r.ok) {
                 setFileStatus('Не удалось проверить файлы: ' + ((r && r.error) || 'нет ответа движка'), true);
@@ -412,6 +584,16 @@
             renderFiles();
         });
     }
+
+    function safePresetFileName(name) {
+        return String(name || 'preset').replace(/[<>:"\/\\|?*]+/g, '_').replace(/^\s+|\s+$/g, '') || 'preset';
+    }
+
+    loadNamingPresets();
+    fillPresetSelect();
+    writePresetForm(findPresetById(activePresetId));
+    el('presetPanel').style.display = presetPanelOpen ? 'block' : 'none';
+    el('presetToggle').textContent = (presetPanelOpen ? '▾' : '▸') + ' Шаблон и пресеты';
 
     function showPanelTab(name) {
         var isLayers = name === 'layers';
@@ -434,6 +616,116 @@
         callXS('DUP_revealProjectItem', [Number(target.dataset.fileRef)], function (r) {
             if (r && r.ok) setFileStatus('Выделено в Project: ' + r.name, false);
             else setFileStatus('Не удалось перейти: ' + ((r && r.error) || 'объект недоступен'), true);
+        });
+    });
+
+    el('presetToggle').addEventListener('click', function () {
+        presetPanelOpen = !presetPanelOpen;
+        el('presetPanel').style.display = presetPanelOpen ? 'block' : 'none';
+        el('presetToggle').textContent = (presetPanelOpen ? '▾' : '▸') + ' Шаблон и пресеты';
+    });
+
+    el('presetSelect').addEventListener('change', function () {
+        activePresetId = el('presetSelect').value;
+        var p = findPresetById(activePresetId);
+        if (p) {
+            saveNamingPresets();
+            writePresetForm(p);
+            scanFiles();
+        }
+    });
+
+    el('presetSave').addEventListener('click', function () {
+        var p = currentFormPreset(), replaced = false;
+        for (var i = 0; i < namingPresets.length; i++) {
+            if (namingPresets[i].id === p.id) { namingPresets[i] = p; replaced = true; break; }
+        }
+        if (!replaced) namingPresets.push(p);
+        saveNamingPresets();
+        fillPresetSelect();
+        setFileStatus('Пресет «' + p.name + '» сохранён. Нажмите «Применить и проверить», чтобы обновить отчёт.', false);
+    });
+
+    el('presetNew').addEventListener('click', function () {
+        var p = currentFormPreset();
+        p.id = 'p' + new Date().getTime();
+        p.name = 'Новый пресет ' + (namingPresets.length + 1);
+        namingPresets.push(p);
+        activePresetId = p.id;
+        saveNamingPresets();
+        fillPresetSelect();
+        writePresetForm(p);
+        setFileStatus('Создан пресет «' + p.name + '». Настройте поля и нажмите «Сохранить».', false);
+    });
+
+    el('presetApply').addEventListener('click', scanFiles);
+
+    el('presetExport').addEventListener('click', function () {
+        if (busy) return;
+        var p = currentFormPreset();
+        setBusy(true);
+        callXS('DUP_savePresetText', [safePresetFileName(p.name) + '.json', JSON.stringify(p, null, 2)], function (r) {
+            setBusy(false);
+            if (!r || !r.ok) {
+                if (!r || !r.cancelled) setFileStatus('Экспорт не выполнен: ' + ((r && r.error) || 'ошибка сохранения'), true);
+                return;
+            }
+            setFileStatus('Пресет экспортирован: ' + r.path, false);
+        });
+    });
+
+    el('presetImport').addEventListener('click', function () {
+        if (busy) return;
+        setBusy(true);
+        callXS('DUP_openPresetText', [], function (r) {
+            setBusy(false);
+            if (!r || !r.ok) {
+                if (!r || !r.cancelled) setFileStatus('Импорт не выполнен: ' + ((r && r.error) || 'ошибка чтения'), true);
+                return;
+            }
+            var parsed = null;
+            try { parsed = JSON.parse(r.content); } catch (e) { parsed = null; }
+            if (!parsed || typeof parsed !== 'object') {
+                setFileStatus('Файл не похож на пресет: некорректный JSON.', true);
+                return;
+            }
+            var p = normalizeUiPreset(parsed);
+            p.id = 'p' + new Date().getTime();
+            namingPresets.push(p);
+            activePresetId = p.id;
+            saveNamingPresets();
+            fillPresetSelect();
+            writePresetForm(p);
+            scanFiles();
+        });
+    });
+
+    el('templateTestBtn').addEventListener('click', function () {
+        if (busy) return;
+        var val = String(el('templateTestInput').value || '');
+        var out = el('templateTestResult');
+        out.style.display = 'block';
+        if (!val.replace(/^\s+|\s+$/g, '')) {
+            out.innerHTML = '<span class="filesMeta">Введите имя для проверки — например, PRJ_hero_v01.</span>';
+            return;
+        }
+        out.innerHTML = '<span class="filesMeta">Проверяю…</span>';
+        callXS('DUP_testNameTemplate', [val, JSON.stringify(currentFormPreset())], function (r) {
+            if (!r || !r.ok) {
+                out.innerHTML = '<span style="color:#ff8587">Ошибка проверки: ' + esc((r && r.error) || 'нет ответа движка') + '</span>';
+                return;
+            }
+            var html = '<div>Предлагаемое имя: <b style="color:#8fd6a5">' + esc(r.suggested || '') + '</b></div>';
+            if (r.issues && r.issues.length) {
+                for (var i = 0; i < r.issues.length; i++) {
+                    var lv = r.issues[i].level === 'error' ? 'error' : 'warning';
+                    html += '<div style="margin-top:2px;color:' + (lv === 'error' ? '#ff8587' : '#d0a7ff') + '">• ' +
+                        (lv === 'error' ? 'Ошибка: ' : 'Внимание: ') + esc(r.issues[i].text) + '</div>';
+                }
+            } else {
+                html += '<div style="margin-top:2px;color:#6fbf73">Замечаний нет.</div>';
+            }
+            out.innerHTML = html;
         });
     });
 
