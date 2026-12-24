@@ -18,7 +18,7 @@
     // ==================== обновления с GitHub ====================
     var UPDATE_RAW_ROOT = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
     var UPDATE_API_BASE = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
-    var PANEL_VER = '1.3.1';
+    var PANEL_VER = '1.3.2a';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -40,6 +40,7 @@
         el('updSkip').disabled = b;
         el('rollbackBtn').disabled = b || !backupAvailable;
         el('fileScan').disabled = b;
+        el('updateChannel').disabled = b;
         el('tabLayersBtn').disabled = b;
         el('tabFilesBtn').disabled = b;
     }
@@ -655,8 +656,16 @@
         });
     }
 
-    function fetchRemotePackage(cb) {
-        httpGet(UPDATE_API_BASE + '/commits/main', function (err, txt) {
+    function getUpdateChannel() {
+        var saved = storeGet('dupcheck.updateChannel');
+        if (saved === 'main' || saved === 'beta') return saved;
+        var parts = versionParts(PANEL_VER);
+        return parts && parts.suffix ? 'beta' : 'main';
+    }
+
+    function fetchRemotePackage(cb, channelName) {
+        var channel = channelName === 'beta' ? 'beta' : (channelName === 'main' ? 'main' : getUpdateChannel());
+        httpGet(UPDATE_API_BASE + '/commits/' + channel, function (err, txt) {
             var data, sha = '', reason = '';
             if (!err) {
                 try { data = JSON.parse(txt); }
@@ -676,8 +685,8 @@
                 reason = String(err);
             }
 
-            // Резерв без GitHub API: первый коммит в публичном Atom-фиде ветки main.
-            var atomUrl = 'https://github.com/llriglana420/DupCheck_AE/commits/main.atom';
+            // Резерв без GitHub API: первый коммит в публичном Atom-фиде выбранной ветки.
+            var atomUrl = 'https://github.com/llriglana420/DupCheck_AE/commits/' + channel + '.atom';
             httpGet(atomUrl, function (aErr, xml) {
                 var m = aErr ? null : String(xml || '').match(/Commit\/([0-9a-f]{40,64})(?![0-9a-f])|commit\/([0-9a-f]{40,64})(?![0-9a-f])/i);
                 var atomSha = m ? (m[1] || m[2]) : '';
@@ -694,6 +703,7 @@
     function checkUpdates(silent) {
         if (!UPDATE_API_BASE || updateCheckBusy || busy) return;
         updateCheckBusy = true;
+        var channelAtStart = getUpdateChannel();
         if (!silent) {
             setBusy(true);
             setStatus('Проверяю обновления…', 'busy');
@@ -703,6 +713,7 @@
             if (!silent) setBusy(false);
         }
         fetchRemotePackage(function (err, pack) {
+            if (channelAtStart !== getUpdateChannel()) { finish(); return; }
             if (err || !pack) {
                 finish();
                 if (!silent) setStatus('Проверка обновлений не удалась: ' + (err || 'пустой ответ'), 'err');
@@ -718,7 +729,7 @@
                 if (!silent) setStatus('У вас актуальная версия ' + PANEL_VER + '.');
             }
             finish();
-        });
+        }, channelAtStart);
     }
 
     // После замены файлов загружаем JSXBIN вручную и перезагружаем CEP-страницу.
@@ -1022,6 +1033,15 @@
     });
     el('updNotesGitHub').addEventListener('click', openNotesUrl);
 
+    el('updateChannel').value = getUpdateChannel();
+    el('updateChannel').addEventListener('change', function () {
+        var ch = el('updateChannel').value === 'beta' ? 'beta' : 'main';
+        el('updateChannel').value = ch;
+        storeSet('dupcheck.updateChannel', ch);
+        pendingUpdate = null;
+        el('updBanner').style.display = 'none';
+        checkUpdates(false);
+    });
     el('checkUpdBtn').addEventListener('click', function () { checkUpdates(false); });
     el('updBtn').addEventListener('click', runUpdate);
     el('updSkip').addEventListener('click', function () { el('updBanner').style.display = 'none'; });

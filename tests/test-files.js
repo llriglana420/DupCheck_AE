@@ -126,7 +126,7 @@ assert.strictEqual(JSON.parse(context.DUP_revealProjectItem(999)).ok, false, 'С
 // Минимальная проверка, что HTML и JS содержат связанные контролы новой вкладки.
 const html = fs.readFileSync(path.join(project, 'index.html'), 'utf8');
 const main = fs.readFileSync(path.join(project, 'main.js'), 'utf8');
-for (const id of ['tabLayersBtn', 'tabFilesBtn', 'filesView', 'fileFilter', 'fileSearch', 'fileScan', 'fileStatus', 'fileReport']) {
+for (const id of ['tabLayersBtn', 'tabFilesBtn', 'filesView', 'fileFilter', 'fileSearch', 'fileScan', 'fileStatus', 'fileReport', 'updateChannel']) {
     assert(html.includes('id="' + id + '"'), 'В HTML отсутствует ' + id);
 }
 assert(main.includes("callXS('DUP_scanFiles'"), 'main.js не вызывает DUP_scanFiles');
