@@ -199,6 +199,7 @@ assert.strictEqual(typeof context.DUP_openPresetText, 'function');
 
 // Минимальная проверка, что HTML и JS содержат связанные контролы новой вкладки.
 const html = fs.readFileSync(path.join(project, 'index.html'), 'utf8');
+const uiSource = fs.readFileSync(path.join(project, 'src', 'panel-ui.jsx'), 'utf8');
 const main = fs.readFileSync(path.join(project, 'main.js'), 'utf8');
 for (const id of [
     'tabLayersBtn', 'tabFilesBtn', 'filesView', 'fileFilter', 'fileSearch', 'fileScan', 'fileStatus', 'fileReport', 'updateChannel',
@@ -206,12 +207,13 @@ for (const id of [
     'presetExport', 'presetImport', 'tplPrefix', 'tplSeparator', 'tplUseType', 'tplTypeText', 'tplIncludeVersion',
     'tplVersionDigits', 'tplCaseMode', 'tplPattern', 'ruleList', 'templateTestInput', 'templateTestBtn', 'templateTestResult'
 ]) {
-    assert(html.includes('id="' + id + '"'), 'В HTML отсутствует ' + id);
+    assert(uiSource.includes('id="' + id + '"'), 'В React UI отсутствует id ' + id);
 }
 assert(main.includes("callXS('DUP_scanFiles'"), 'main.js не вызывает DUP_scanFiles');
 assert(main.includes("callXS('DUP_testNameTemplate'"), 'main.js не вызывает DUP_testNameTemplate');
 assert(main.includes("callXS('DUP_savePresetText'"), 'main.js не вызывает экспорт пресета');
 assert(main.includes("callXS('DUP_openPresetText'"), 'main.js не вызывает импорт пресета');
 assert(main.includes("callXS('DUP_revealProjectItem'"), 'main.js не вызывает переход в Project');
+assert(html.includes('ui-bundle.js'), 'index.html не подключает ui-bundle.js');
 
 console.log('OK: вкладка «Файлы» — шаблоны, пресеты, гомоглифы, уровни важности, read-only режим и переход.');

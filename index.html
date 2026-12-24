@@ -2,320 +2,306 @@
 <html lang="ru">
 <head>
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/>
-<meta charset="UTF-8">
-<title>Проверка имён</title>
-<style>
-  :root {
-    --bg: #232323; --bg2: #2e2e2e; --fg: #d6d6d6;
-    --accent: #3a7bfd; --red: #e5484d; --yellow: #f5c518;
-    --purple: #8e4ec6; --orange: #f76b15; --cyan: #12a594;
-    --border: #3f3f3f;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg);
-    font: 13px/1.45 "Segoe UI", Arial, sans-serif; height: 100%; overflow: hidden; }
-  #app { display: flex; flex-direction: column; height: 100vh; padding: 10px; gap: 8px; }
-  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .grow { flex: 1; }
-  button, select {
-    background: var(--bg2); color: var(--fg); border: 1px solid var(--border);
-    border-radius: 4px; padding: 5px 12px; font: inherit; cursor: pointer;
-  }
-  button:hover, select:hover { border-color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  #rerun.primary { background: #46a758; border-color: #46a758; }
-  #rerun.primary:hover { background: #3d914c; border-color: #3d914c; }
-  button:disabled { opacity: .45; cursor: default; }
-  #scope { min-width: 190px; }
-  label.chk { display: flex; align-items: center; gap: 5px; user-select: none; }
-  #status { padding: 4px 8px; background: var(--bg2); border: 1px solid var(--border);
-    border-radius: 4px; min-height: 26px; white-space: pre-line; }
-  #status.err { border-color: var(--red); color: #ffb3b5; }
-  #status.busy { border-color: var(--accent); color: #9db9ff; }
-  #updBanner { display: flex; align-items: center; gap: 8px; padding: 6px 10px;
-    background: #2b3a2b; border: 1px solid #46a758; border-radius: 4px; color: #b8e6b8; }
-  #updBanner b { color: #fff; }
-  #report {
-    flex: 1; overflow: auto; background: #1b1b1b; border: 1px solid var(--border);
-    border-radius: 4px; padding: 8px 10px; white-space: pre-wrap;
-    font: 12px/1.5 Consolas, "Courier New", monospace;
-  }
-  /* ===== дерево отчёта ===== */
-  #report { padding: 0; }
-  .tsum { padding: 8px 12px; border-bottom: 1px solid var(--border); }
-  .tsum .meta { color: #8a8a8a; font-size: 11px; }
-  .tstats { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
-  .stat { display: inline-flex; align-items: center; gap: 6px; font-size: 11px;
-    padding: 2px 9px; border-radius: 10px; background: #2e2e2e;
-    border: 1px solid #3f3f3f; color: #ccc; cursor: pointer; user-select: none; }
-  .stat:hover { border-color: #5a5a5a; }
-  .stat.on { border-color: var(--accent); color: #fff; background: #31415e; }
-  .stat.reset { color: #ff8a8c; }
-  .stat i { width: 8px; height: 8px; border-radius: 2px; }
-  .s-red { background: var(--red); } .s-yellow { background: var(--yellow); }
-  .s-purple { background: var(--purple); } .s-orange { background: var(--orange); }
-  .s-cyan { background: var(--cyan); } .s-ok { background: #46a758; }
-  .s-renamed { background: var(--accent); } .s-err { background: #ff3355; }
-  .tsec-h { position: sticky; top: 0; display: block; padding: 6px 10px;
-    background: #262626; border-bottom: 1px solid var(--border);
-    cursor: pointer; user-select: none; font-weight: 600; }
-  .tsec-t { display: flex; align-items: center; gap: 7px; }
-  .tsec-s { color: #8a8a8a; font-size: 11px; font-weight: 400; margin-top: 2px; }
-  .tsec-t .cnt { margin-left: auto; background: #3a3a3a; border-radius: 9px;
-    padding: 0 8px; font-size: 11px; color: #bbb; font-weight: 400; }
-  .chev { color: #777; width: 12px; flex: none; }
-  .tgrp-h { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 30px;
-    cursor: pointer; user-select: none; color: #9db9ff; font-weight: 600; }
-  .tgrp-h .gsub { color: #8a8a8a; font-weight: 400; font-size: 11px; }
-  .trow { display: flex; align-items: center; gap: 7px; padding: 2px 10px 2px 12px;
-    min-height: 24px; font-size: 12px; }
-  .trow:hover { background: #262626; }
-  .trow[data-r] { cursor: pointer; }
-  .trow.ok { opacity: .6; }
-  .act { width: 88px; flex: none; font-size: 10px; font-weight: 700;
-    text-transform: uppercase; letter-spacing: .5px; }
-  .a-red { color: #ff6b6e; } .a-yellow { color: #ffd84d; } .a-purple { color: #c89aff; }
-  .a-orange { color: #ffa06b; } .a-cyan { color: #54dcc9; } .a-ok { color: #6fbf73; }
-  .a-renamed { color: #7ea6ff; } .a-err { color: #ff3355; } .a-none { color: #666; }
-  .chip { width: 11px; height: 11px; border-radius: 2px; flex: none; }
-  .chip.empty { background: #3a3a3a; }
-  .chip.red { background: var(--red); }
-  .chip.yellow { background: var(--yellow); }
-  .chip.purple { background: var(--purple); }
-  .chip.orange { background: var(--orange); }
-  .chip.cyan { background: var(--cyan); }
-  .chip.ok { background: #46a758; }
-  .chip.renamed { background: var(--accent); }
-  .chip.err { background: #ff3355; box-shadow: 0 0 4px #ff3355; }
-  .trow .where { color: #8a8a8a; margin-left: 6px; }
-  .licon { width: 16px; height: 16px; flex: none; color: #9aa4b2; margin-left: 2px; }
-  .k-yellow { color: #e8c55a; }
-  .cname { color: #7ea6ff; cursor: pointer; }
-  .cname:hover { text-decoration: underline; }
-  .tgrp-h .cname { font-size: 11px; }
-  .trow .nm { color: #e8e8e8; font-weight: 600; margin-left: 4px; }
-  .trow .nm.comp { margin-left: 0; }
-  .badge { margin-left: 6px; font-size: 10px; color: #7f8aa0; border: 1px solid #3f3f3f;
-    border-radius: 3px; padding: 0 4px; }
-  .trow .note { margin-left: auto; color: #8a8a8a; font-style: italic;
-    padding-left: 12px; text-align: right; }
-  .tempty { padding: 16px; text-align: center; color: #6fbf73; }
-  /* запасная раскраска плоского текста (старый движок) */
-  .f-red { color: #ff6b6e; } .f-yellow { color: #ffd84d; } .f-purple { color: #c89aff; }
-  .f-orange { color: #ffa06b; } .f-cyan { color: #54dcc9; } .f-ok { color: #8fce8f; }
-  .f-sec { color: #9db9ff; font-weight: 600; } .f-grp { color: #fff; font-weight: 600; }
-  .f-cmt { color: #8a8a8a; font-weight: 400; } .f-tag2 { color: #7f8aa0; font-weight: 400; }
-  #legend { font-size: 12px; color: #a8a8a8; display: flex; gap: 14px; flex-wrap: wrap; }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
-  .dot.red { background: var(--red); } .dot.yellow { background: var(--yellow); }
-  .dot.purple { background: var(--purple); } .dot.orange { background: var(--orange); }
-  .dot.cyan { background: var(--cyan); }
-  .dot.red { background: var(--red); }
-  #title { font-weight: 600; font-size: 14px; }
-  #title .ver { color: #8a8a8a; font-weight: 400; font-size: 12px; margin-left: 6px; }
-  .sep { width: 1px; height: 20px; background: var(--border); }
-  .viewPane { flex: 1; min-height: 0; flex-direction: column; gap: 8px; }
-  #layersView { display: flex; }
-  #filesView { display: none; }
-  .tabs { gap: 4px; flex-wrap: nowrap; }
-  .tabBtn { border-bottom-left-radius: 0; border-bottom-right-radius: 0; color: #a8a8a8; }
-  .tabBtn.active { background: #35445a; border-color: #3a7bfd; color: #fff; }
-  .filesMeta { color: #9a9a9a; font-size: 12px; }
-  #fileStatus { color: #aaa; font-size: 12px; min-height: 18px; }
-  #fileStatus.err { color: #ff9a9c; }
-  #fileReport { flex: 1; overflow: auto; background: #1b1b1b; border: 1px solid var(--border);
-    border-radius: 4px; padding: 4px 0; }
-  .fitem { padding: 7px 10px; border-bottom: 1px solid #2d2d2d; }
-  .fitem:hover { background: #242424; }
-  .fitemTop { display: flex; align-items: center; gap: 8px; }
-  .ftype { width: 88px; flex: none; font-size: 10px; text-transform: uppercase; color: #8fa9c7; }
-  .fname { font-weight: 600; color: #eee; overflow-wrap: anywhere; }
-  .fcount { margin-left: auto; color: #999; font-size: 11px; flex: none; }
-  .fsub { margin-top: 3px; color: #929292; font-size: 11px; overflow-wrap: anywhere; }
-  .fissue { margin-top: 3px; font-size: 11px; color: #d0a7ff; overflow-wrap: anywhere; }
-  .fissue.red { color: #ff8587; }
-  .fissue.warn { color: #d0a7ff; }
-  .lvlTag { font-size: 10px; padding: 0 4px; border-radius: 3px; margin-right: 4px; }
-  .lvlTag.error { background: #5a2628; color: #ff9a9c; }
-  .lvlTag.warning { background: #4a3b5e; color: #d8b4ff; }
-  .presetBox { flex: none; background: #22262b; border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; }
-  .presetHeadRow { gap: 5px; flex-wrap: wrap; }
-  .presetToggleBtn { background: none; border: none; color: #9db9ff; font-weight: 600; padding: 3px 2px; cursor: pointer; }
-  .presetPanel { max-height: 235px; overflow-y: auto; margin-top: 5px; padding-right: 3px; }
-  .presetPanel input[type="text"], .presetPanel select, .presetHeadRow input[type="text"], .presetHeadRow select {
-    background: #2e2e2e; color: #d6d6d6; border: 1px solid #3f3f3f; border-radius: 4px; padding: 3px 5px; font: inherit; font-size: 11px; }
-  .tplGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px 10px; font-size: 11px; color: #aaa; align-items: center; }
-  .tplGrid label { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-  .tplGrid label.chk { cursor: pointer; }
-  .tplPatternRow { grid-column: span 3; }
-  .tplPatternRow input { flex: 1; min-width: 120px; }
-  .ruleGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; margin-top: 6px; padding-top: 5px; border-top: 1px solid #333; }
-  .ruleRow { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #c5c5c5; }
-  .ruleRow .ruleName { flex: 1; cursor: pointer; }
-  .ruleRow select { background: #2e2e2e; color: #ccc; border: 1px solid #3f3f3f; border-radius: 3px; font-size: 10px; padding: 1px 3px; }
-  .presetActions, .testerRow { margin-top: 6px; gap: 6px; flex-wrap: wrap; }
-  .testerRow input { flex: 1; min-width: 160px; background: #2e2e2e; color: #d6d6d6; border: 1px solid #3f3f3f; border-radius: 4px; padding: 4px 7px; font: inherit; font-size: 11px; }
-  .testerResult { font-size: 11px; color: #bbb; margin-top: 4px; display: none; background: #1b1b1b; border: 1px solid #333; border-radius: 3px; padding: 5px 7px; max-height: 90px; overflow-y: auto; }
-  .fempty { padding: 24px; text-align: center; color: #6fbf73; }
-  .updateBar { flex: none; }
-  .notesOverlay { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 50;
-    background: rgba(0,0,0,.62); display: flex; align-items: center; justify-content: center; }
-  .notesDialog { width: min(600px, 88vw); max-height: 80vh; overflow: auto; background: #282c31;
-    border: 1px solid #46a758; border-radius: 6px; padding: 16px 18px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
-  .notesTitle { font-size: 18px; font-weight: 600; color: #fff; margin-bottom: 5px; }
-  .notesVersion { color: #8fd6a5; font-size: 12px; margin-bottom: 10px; }
-  .notesDialog li { margin: 7px 0 7px 18px; line-height: 1.45; }
-</style>
+  <meta charset="UTF-8"/>
+  <title>Проверка имён</title>
+  <style>
+    :root {
+      --bg: #1e1f22;
+      --surface-1: #26282d;
+      --surface-2: #2d2f36;
+      --surface-3: #363942;
+      --canvas: #18191c;
+      --line: #363942;
+      --line-soft: #2f3138;
+      --line-strong: #4c505b;
+      --text: #eaecef;
+      --text-2: #b9bec7;
+      --text-3: #969ba6;
+      --accent: #1473e6;
+      --accent-hover: #0d66d0;
+      --accent-text: #6cb0ff;
+      --red: #e5484d;
+      --red-text: #ff8588;
+      --yellow: #e8b923;
+      --yellow-text: #f2cf5b;
+      --purple: #9b5de5;
+      --purple-text: #cfa8ff;
+      --orange: #f76b15;
+      --orange-text: #ff9f68;
+      --cyan: #12a594;
+      --cyan-text: #57dcd0;
+      --green: #46a758;
+      --green-text: #78d68a;
+      --radius: 6px;
+      --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+      --mono: Consolas, "Courier New", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font: 12px/1.45 var(--font);
+      -webkit-font-smoothing: antialiased;
+      scrollbar-width: thin; scrollbar-color: #4a4e58 transparent;
+    }
+    ::selection { background: #1d4f91; color: #fff; }
+    input::placeholder { color: var(--text-3); opacity: 1; }
+
+    #root { height: 100vh; }
+    .app { display: flex; flex-direction: column; height: 100vh; padding: 10px 12px; gap: 8px; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .grow { flex: 1; min-width: 0; }
+
+    /* Кнопки и контролы — единый словарь состояний */
+    button, select, input[type="text"] {
+      font-family: var(--font); font-size: 12px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--line-strong);
+      border-radius: 5px; height: 28px; padding: 0 10px;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    button { cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 500; white-space: nowrap; user-select: none; }
+    button:hover:not(:disabled), select:hover:not(:disabled) { background: var(--surface-3); border-color: #5c606d; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    button.ghost { background: transparent; border-color: var(--line); color: var(--text-2); }
+    button.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+    button:disabled, select:disabled, input:disabled { opacity: .45; cursor: default; }
+    button:focus-visible, select:focus-visible, input:focus-visible, [tabindex]:focus-visible {
+      outline: 2px solid #3a86ff; outline-offset: 1px;
+    }
+    button:active:not(:disabled) { background-color: #23252b; }
+    button.primary:active:not(:disabled) { background-color: #0954b1; }
+    select { cursor: pointer; padding-right: 24px; }
+    input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; cursor: pointer; flex: none; }
+    label { user-select: none; }
+    .chk { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12px; cursor: pointer; }
+
+    /* Шапка и вкладки */
+    .hdr { display: flex; align-items: center; gap: 8px; min-height: 24px; flex: none; }
+    .brandMark { width: 20px; height: 20px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--accent-text); }
+    .title { font-size: 14px; font-weight: 600; color: #f3f4f6; letter-spacing: 0; }
+    .verPill {
+      font-size: 11px; color: var(--accent-text); background: rgba(20,115,230,.13);
+      border: 1px solid rgba(20,115,230,.32); border-radius: 4px; padding: 1px 7px;
+      font-variant-numeric: tabular-nums; font-weight: 600;
+    }
+    .aeTag { margin-left: auto; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+    .segTabs { display: inline-flex; align-self: flex-start; background: var(--canvas); border: 1px solid var(--line); border-radius: 6px; padding: 2px; gap: 2px; flex: none; }
+    .tabBtn {
+      position: relative; height: 26px; padding: 0 16px; background: transparent; border: 1px solid transparent;
+      color: var(--text-2); font-size: 12px; font-weight: 500; border-radius: 4px;
+    }
+    .tabBtn:hover:not(:disabled) { background: rgba(255,255,255,.04); border-color: transparent; color: var(--text); }
+    .tabBtn.active { color: #fff; background: transparent; }
+    .tabPill { position: absolute; inset: 0; background: #2f5ea8; border-radius: 4px; z-index: 0; }
+    .tabLabel { position: relative; z-index: 1; }
+
+    /* Статус и баннер обновления */
+    #status {
+      display: flex; align-items: center; gap: 8px; padding: 5px 10px; min-height: 30px; flex: none;
+      background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius);
+      color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere;
+    }
+    #status.err { border-color: #b5464a; color: #ffb1b4; background: rgba(229,72,77,.08); }
+    #status.busy { border-color: #2d67b8; color: #b9d5ff; }
+    .statusIcon { width: 14px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--text-3); }
+    #status.err .statusIcon { color: var(--red-text); }
+    #status.busy .statusIcon { color: var(--accent-text); }
+    .spinRing { width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid rgba(108,176,255,.3); border-top-color: #6cb0ff; display: block; }
+    .statusText { flex: 1; min-width: 0; }
+
+    #updBanner {
+      background: rgba(70,167,88,.11); border: 1px solid #3f7f4d; border-radius: var(--radius);
+      color: #bfe8c4; padding: 7px 10px; align-items: center; flex: none;
+    }
+    .bannerInner { display: flex; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap; }
+    #updBanner b { color: #fff; }
+
+    /* Контент вкладок */
+    .viewPane { flex: 1; min-height: 0; flex-direction: column; gap: 8px; overflow: hidden; }
+    .toolbar {
+      flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px;
+    }
+    .toolbar .fldLabel { color: var(--text-2); font-size: 12px; }
+    #scope { min-width: 190px; }
+
+    .reportArea {
+      flex: 1; min-height: 0; overflow: auto; background: var(--canvas);
+      border: 1px solid var(--line); border-radius: var(--radius);
+    }
+    #report, #fileReport { font-family: var(--font); white-space: normal; }
+    .tsum { padding: 8px 10px 7px; border-bottom: 1px solid var(--line-soft); background: var(--surface-1); }
+    .tstats { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 5px; }
+    .stat {
+      height: 22px; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500;
+      padding: 0 9px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-2);
+    }
+    .stat:hover:not(:disabled) { background: var(--surface-3); border-color: var(--line-strong); color: var(--text); }
+    .stat.on { border-color: var(--accent); color: #fff; background: #1d4a8f; }
+    .stat.reset { color: var(--red-text); }
+    .statDot { width: 7px; height: 7px; border-radius: 2px; display: inline-block; flex: none; }
+    .metaLine { color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+    .s-red { background: var(--red); } .s-yellow { background: var(--yellow); }
+    .s-purple { background: var(--purple); } .s-orange { background: var(--orange); }
+    .s-cyan { background: var(--cyan); } .s-ok { background: var(--green); }
+    .s-renamed { background: var(--accent); } .s-err { background: #ff3355; }
+
+    .tsec { border-bottom: 1px solid var(--line-soft); }
+    .tsec:last-child { border-bottom: none; }
+    .tsec-h {
+      width: 100%; height: auto; display: block; text-align: left; background: var(--surface-1); border: none; border-radius: 0;
+      padding: 8px 10px 7px; min-height: 0; cursor: pointer; position: relative;
+    }
+    .tsec-h:hover:not(:disabled) { background: #2b2e34; }
+    .tsec-t { display: flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; font-size: 12px; }
+    .tsec-t .cnt {
+      margin-left: auto; background: var(--surface-3); border: 1px solid var(--line);
+      border-radius: 9px; padding: 0 7px; font-size: 11px; color: var(--text-2); font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+    .tsec-s { color: var(--text-3); font-size: 11px; font-weight: 400; margin-top: 3px; padding-left: 21px; line-height: 1.4; }
+    .chev { display: inline-flex; width: 14px; height: 14px; color: var(--text-3); flex: none; transition: transform 180ms cubic-bezier(0.16,1,0.3,1); transform: rotate(0deg); }
+    .chev.open { transform: rotate(90deg); }
+    .tsec-body, .tgrp-body { overflow: hidden; }
+
+    .tgrp-h {
+      width: 100%; height: auto; text-align: left; display: flex; align-items: center; gap: 6px; background: transparent; border: none; border-radius: 0;
+      padding: 5px 10px 4px 24px; color: var(--accent-text); font-weight: 600; font-size: 12px; min-height: 26px; justify-content: flex-start;
+    }
+    .tgrp-h:hover:not(:disabled) { background: rgba(255,255,255,.03); }
+    .tgrp-h .gsub { color: var(--text-3); font-weight: 400; font-size: 11px; }
+
+    .trow {
+      display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px 6px 12px;
+      border-bottom: 1px solid rgba(255,255,255,.025); cursor: pointer; transition: background-color 120ms ease;
+    }
+    .trow:last-child { border-bottom: none; }
+    .trow:hover { background: #202228; }
+    .trow.ok { opacity: .62; }
+    .chip { width: 8px; height: 8px; border-radius: 2px; flex: none; margin-top: 5px; background: var(--line-strong); }
+    .chip.red { background: var(--red); } .chip.yellow { background: var(--yellow); }
+    .chip.purple { background: var(--purple); } .chip.orange { background: var(--orange); }
+    .chip.cyan { background: var(--cyan); } .chip.ok { background: var(--green); }
+    .chip.renamed { background: var(--accent); } .chip.err { background: #ff3355; }
+    .act { width: 78px; flex: none; font-size: 11px; font-weight: 600; margin-top: 1px; }
+    .a-red { color: var(--red-text); } .a-yellow { color: var(--yellow-text); } .a-purple { color: var(--purple-text); }
+    .a-orange { color: var(--orange-text); } .a-cyan { color: var(--cyan-text); } .a-ok { color: var(--green-text); }
+    .a-renamed { color: var(--accent-text); } .a-err { color: var(--red-text); } .a-none { color: var(--text-3); }
+    .rowBody { flex: 1; min-width: 0; }
+    .rowNameLine { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .nm { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+    .badge { font-size: 10px; color: var(--text-3); border: 1px solid var(--line-strong); border-radius: 3px; padding: 0 5px; line-height: 16px; }
+    .rowSub { margin-top: 2px; color: var(--text-3); font-size: 11px; overflow-wrap: anywhere; line-height: 1.35; }
+    .rowSub .noteSep { color: #585d68; margin: 0 5px; }
+    .cname { color: var(--accent-text); cursor: pointer; font-weight: 500; }
+    .cname:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .licon { width: 16px; height: 16px; flex: none; color: #9aa4b2; margin-top: 1px; }
+    .k-yellow { color: #e8c55a; }
+    .tempty { padding: 28px 16px; text-align: center; color: var(--green-text); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+
+    .bottomBar {
+      flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding-top: 2px;
+    }
+    #legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--text-2); }
+    .legItem { display: inline-flex; align-items: center; gap: 5px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+    .dot.red { background: var(--red); } .dot.yellow { background: var(--yellow); }
+    .dot.purple { background: var(--purple); } .dot.orange { background: var(--orange); } .dot.cyan { background: var(--cyan); }
+    .barActions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    /* Пресеты — плоская секция без вложенных карточек */
+    #presetBox { flex: none; display: flex; flex-direction: column; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+    .presetHeadRow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 8px; flex: none; }
+    .presetToggleBtn { background: transparent; border-color: transparent; color: var(--accent-text); font-weight: 600; padding: 0 4px; height: 28px; }
+    .presetToggleBtn:hover:not(:disabled) { background: transparent !important; color: #95c8ff !important; border-color: transparent !important; }
+    #presetPanel { max-height: 186px; overflow-y: auto; overflow-x: hidden; border-top: 1px solid var(--line-soft); flex: none; }
+    .presetPanelInner { padding: 2px 10px 10px; }
+    .subHead { color: var(--text-2); font-weight: 600; font-size: 11px; margin: 6px 0 4px; }
+    .tplGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 10px; }
+    .field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .fldLabel { color: var(--text-3); font-size: 11px; }
+    .field input[type="text"], .field select { width: 100%; min-width: 0; }
+    #presetSelect { flex: 0 1 180px; min-width: 120px; max-width: 190px; }
+    .field.chkField { justify-content: flex-end; padding-bottom: 5px; }
+    .patternField { grid-column: span 4; }
+    .patternField input { font-family: var(--mono); font-size: 11px; }
+    .presetPanelInner input[type='text'], .presetPanelInner select { height: 26px; }
+    #ruleList { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }
+    .ruleRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; }
+    .ruleRow label { flex: 1; min-width: 0; color: var(--text); font-size: 11.5px; cursor: pointer; }
+    .ruleRow select { height: 24px; font-size: 11px; padding: 0 6px; flex: none; width: 92px; }
+    .presetActions { margin-top: 7px; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .hintMeta { color: var(--text-3); font-size: 11px; }
+    .testerRow { margin-top: 7px; display: flex; gap: 6px; }
+    #templateTestInput { flex: 1; min-width: 120px; }
+    #templateTestResult { margin-top: 6px; font-size: 11px; color: var(--text-2); background: var(--canvas); border: 1px solid var(--line-soft); border-radius: 5px; padding: 6px 8px; max-height: 90px; overflow-y: auto; }
+
+    #fileStatus { color: var(--text-3); font-size: 11.5px; flex: none; padding: 0 2px; overflow-wrap: anywhere; }
+    #fileStatus.err { color: var(--red-text); }
+    .fitem { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); transition: background-color 120ms ease; }
+    .fitem:last-child { border-bottom: none; }
+    .fitem:hover { background: #1f2126; }
+    .fitemTop { display: flex; align-items: center; gap: 8px; }
+    .ftype { width: 76px; flex: none; font-size: 10px; text-transform: uppercase; letter-spacing: .4px; color: var(--accent-text); font-weight: 600; }
+    .fname { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+    .fcount { margin-left: auto; color: var(--text-3); font-size: 11px; flex: none; font-variant-numeric: tabular-nums; }
+    .fsub { margin-top: 3px; color: var(--text-3); font-size: 11px; overflow-wrap: anywhere; line-height: 1.4; }
+    .fsub b { color: var(--text-2); font-weight: 600; }
+    .suggestVal { color: var(--green-text) !important; font-family: var(--mono); font-size: 11px; }
+    .fissue { margin-top: 3px; font-size: 11px; color: var(--purple-text); overflow-wrap: anywhere; display: flex; align-items: flex-start; gap: 6px; }
+    .fissue.red { color: var(--red-text); }
+    .lvlTag { font-size: 10px; line-height: 16px; padding: 0 5px; border-radius: 3px; flex: none; font-weight: 600; }
+    .lvlTag.error { background: rgba(229,72,77,.2); color: #ff9a9e; border: 1px solid rgba(229,72,77,.35); }
+    .lvlTag.warning { background: rgba(155,93,229,.2); color: #d9b8ff; border: 1px solid rgba(155,93,229,.35); }
+
+    /* Нижняя панель обновлений */
+    .updateBar {
+      flex: none; display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+      border-top: 1px solid var(--line); padding-top: 8px;
+    }
+    .updateBar .sep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
+
+    /* Модалка «Что нового» — единственный акцентный слой поверх панели */
+    .notesOverlay { position: fixed; inset: 0; z-index: 100; background: rgba(12, 13, 16, 0.66); align-items: center; justify-content: center; padding: 16px; }
+    .notesDialog {
+      width: min(600px, 92vw); max-height: 82vh; overflow: auto; background-color: #26282d; background-image: linear-gradient(#26282d, #26282d);
+      border: 1px solid #3f7f4d; border-radius: 8px; padding: 16px 18px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .notesHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .notesTitle { font-size: 16px; font-weight: 600; color: #fff; }
+    .notesVersion { color: var(--green-text); font-size: 12px; margin: 5px 0 10px; font-variant-numeric: tabular-nums; }
+    .iconBtn { width: 26px; height: 26px; padding: 0; background: transparent; border-color: transparent; color: var(--text-3); }
+    #updNotesList { margin: 0; padding-left: 20px; color: var(--text); }
+    #updNotesList > li { margin: 8px 0; }
+    #updNotesList b { color: #fff; font-weight: 600; }
+    #updNotesList ul { margin: 4px 0 6px; padding-left: 18px; color: var(--text-2); }
+    #updNotesList li li { margin: 5px 0; line-height: 1.45; }
+
+    @media (max-height: 680px) {
+      #presetPanel { max-height: 175px; }
+      .presetPanelInner { padding-bottom: 7px; }
+    }
+
+    @media (max-width: 680px) {
+      .updateBar { gap: 5px; flex-wrap: nowrap; }
+      .updateBar button { padding: 0 7px; font-size: 11px; }
+      .tplGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .patternField { grid-column: span 2; }
+      #ruleList { grid-template-columns: 1fr; }
+      #legend { display: none; }
+      .act { width: 66px; font-size: 10px; }
+    }
+  </style>
 </head>
 <body>
-<div id="app">
-  <div class="row">
-    <span id="title">Проверка дублей имён<span class="ver" id="ver"></span></span>
-    <span class="grow"></span>
-    <span id="ae" style="color:#8a8a8a"></span>
-  </div>
-
-  <div class="row tabs">
-    <button id="tabLayersBtn" class="tabBtn active">Слои</button>
-    <button id="tabFilesBtn" class="tabBtn">Файлы</button>
-  </div>
-
-  <div id="status">Готово.</div>
-  <div id="updBanner" style="display:none">
-    <span>Доступна версия <b id="updVer"></b></span>
-    <span class="grow"></span>
-    <button id="updBtn" class="primary">Обновить</button>
-    <button id="updSkip">Позже</button>
-  </div>
-
-  <div id="layersView" class="viewPane">
-    <div class="row">
-      <label for="scope">Область:</label>
-      <select id="scope">
-        <option value="active">Активная композиция</option>
-        <option value="project">Весь проект</option>
-        <option value="selected">Выбранные в Project</option>
-      </select>
-      <label class="chk"><input type="checkbox" id="marks" checked> Ставить метки</label>
-      <span class="grow"></span>
-      <button id="rerun" class="primary">&#x27F3; Проверить</button>
-    </div>
-    <div id="report"></div>
-    <div class="row">
-      <div id="legend">
-        <span><span class="dot red"></span>лишняя копия</span>
-        <span><span class="dot yellow"></span>внимание на имя композиции/папки</span>
-        <span><span class="dot purple"></span>«плохое имя»</span>
-        <span><span class="dot orange"></span>одинаковые имена композиций</span>
-        <span><span class="dot cyan"></span>имя в разных композициях</span>
-      </div>
-      <span class="grow"></span>
-      <button id="import">Загрузить PSD из папки…</button>
-      <button id="saveTxt">Сохранить отчёт…</button>
-      <button id="saveJson">Сохранить JSON…</button>
-    </div>
-  </div>
-
-  <div id="filesView" class="viewPane">
-    <div class="row">
-      <select id="fileFilter" title="Какие объекты показывать">
-        <option value="issues">Только с замечаниями</option>
-        <option value="errors">Только с ошибками</option>
-        <option value="all">Все объекты</option>
-        <option value="footage">Только источники</option>
-        <option value="comp">Только композиции</option>
-      </select>
-      <input id="fileSearch" type="text" placeholder="Поиск по имени или пути…" style="flex:1;min-width:150px;padding:5px 8px;background:#2e2e2e;color:#d6d6d6;border:1px solid #3f3f3f;border-radius:4px;font:inherit"/>
-      <button id="fileScan">Обновить список</button>
-    </div>
-    <div id="presetBox" class="presetBox">
-      <div class="row presetHeadRow">
-        <button id="presetToggle" class="presetToggleBtn" type="button">▾ Шаблон и пресеты</button>
-        <span class="grow"></span>
-        <select id="presetSelect" title="Сохранённый профиль нейминга"></select>
-        <input id="presetName" type="text" placeholder="Имя пресета" style="width:115px"/>
-        <button id="presetSave" type="button" title="Сохранить текущие настройки в выбранный пресет">Сохранить</button>
-        <button id="presetNew" type="button" title="Создать новый пресет на основе текущих настроек">Новый</button>
-      </div>
-      <div id="presetPanel" class="presetPanel">
-        <div class="tplGrid">
-          <label>Префикс <input id="tplPrefix" type="text" maxlength="30"/></label>
-          <label>Разделитель <input id="tplSeparator" type="text" maxlength="3" style="width:52px"/></label>
-          <label class="chk"><input type="checkbox" id="tplUseType"/> Тип в имени</label>
-          <label>Тип <input id="tplTypeText" type="text" maxlength="30" style="width:80px"/></label>
-          <label class="chk"><input type="checkbox" id="tplIncludeVersion"/> Версия</label>
-          <label>Разрядов
-            <select id="tplVersionDigits">
-              <option value="2">2 (v01)</option>
-              <option value="3">3 (v001)</option>
-              <option value="4">4 (v0001)</option>
-              <option value="5">5 (v00001)</option>
-            </select>
-          </label>
-          <label>Регистр
-            <select id="tplCaseMode">
-              <option value="keep">Как в имени</option>
-              <option value="lower">нижний регистр</option>
-              <option value="upper">ВЕРХНИЙ РЕГИСТР</option>
-              <option value="title">Title Case</option>
-            </select>
-          </label>
-          <label class="tplPatternRow">Свой regex <input id="tplPattern" type="text" placeholder="^[A-Z]+_.*$"/></label>
-        </div>
-                <div id="ruleList" class="ruleGrid">
-          <div class="ruleRow"><label class="ruleName" for="ruleToggle_dirty"><input type="checkbox" id="ruleToggle_dirty"/> Дефекты имён (пробелы, символы)</label><select id="ruleLevel_dirty" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
-          <div class="ruleRow"><label class="ruleName" for="ruleToggle_copyMarkers"><input type="checkbox" id="ruleToggle_copyMarkers"/> Маркеры копий (copy, final, (1))</label><select id="ruleLevel_copyMarkers" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
-          <div class="ruleRow"><label class="ruleName" for="ruleToggle_duplicates"><input type="checkbox" id="ruleToggle_duplicates"/> Одинаковые имена в Project</label><select id="ruleLevel_duplicates" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
-          <div class="ruleRow"><label class="ruleName" for="ruleToggle_extensionMismatch"><input type="checkbox" id="ruleToggle_extensionMismatch"/> Несовпадение расширений</label><select id="ruleLevel_extensionMismatch" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
-          <div class="ruleRow"><label class="ruleName" for="ruleToggle_homoglyphs"><input type="checkbox" id="ruleToggle_homoglyphs"/> Кириллица внутри латиницы</label><select id="ruleLevel_homoglyphs" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
-          <div class="ruleRow"><label class="ruleName" for="ruleToggle_versionFormat"><input type="checkbox" id="ruleToggle_versionFormat"/> Число разрядов версии</label><select id="ruleLevel_versionFormat" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
-          <div class="ruleRow"><label class="ruleName" for="ruleToggle_template"><input type="checkbox" id="ruleToggle_template"/> Отклонение от шаблона</label><select id="ruleLevel_template" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
-          <div class="ruleRow"><label class="ruleName" for="ruleToggle_pattern"><input type="checkbox" id="ruleToggle_pattern"/> Свой regex-шаблон</label><select id="ruleLevel_pattern" title="Важность замечания"><option value="warning">Внимание</option><option value="error">Ошибка</option></select></div>
-        </div>
-        <div class="row presetActions">
-          <button id="presetApply" class="primary" type="button">Применить и проверить</button>
-          <button id="presetExport" type="button">Экспорт JSON</button>
-          <button id="presetImport" type="button">Импорт JSON</button>
-          <span class="grow"></span>
-          <span class="filesMeta">Имена не меняются — только предпросмотр</span>
-        </div>
-        <div class="row testerRow">
-          <input id="templateTestInput" type="text" placeholder="Проверить имя, например: PRJ_hero_v01"/>
-          <button id="templateTestBtn" type="button">Тестер</button>
-        </div>
-        <div id="templateTestResult" class="testerResult"></div>
-      </div>
-    </div>
-    <div id="fileStatus">В этом режиме имена и файлы не изменяются.</div>
-    <div id="fileReport"></div>
-  </div>
-
-  <div class="row updateBar">
-    <label for="updateChannel" class="filesMeta">Канал:</label>
-    <select id="updateChannel" title="Stable — только стабильные версии из main; Beta — тестовые сборки из beta">
-      <option value="main">Stable</option>
-      <option value="beta">Beta</option>
-    </select>
-    <button id="checkUpdBtn" title="Проверить новую версию на GitHub">Проверить обновления</button>
-    <button id="rollbackBtn" disabled title="Вернуть предыдущую версию из _backup">&#8617; Откатить</button>
-    <button id="stableRollbackBtn" title="Установить последнюю числовую стабильную версию из канала Stable (без букв), даже если она старше текущей тестовой">На стабильную</button>
-  </div>
-</div>
-
-<div id="updNotesOverlay" class="notesOverlay" style="display:none">
-  <div class="notesDialog">
-    <div class="notesTitle">Что нового</div>
-    <div class="notesVersion" id="updNotesVersion"></div>
-    <ul id="updNotesList"></ul>
-    <div class="row" style="margin-top:12px">
-      <span class="grow"></span>
-      <button id="updNotesGitHub">Открыть на GitHub</button>
-      <button id="updNotesClose" class="primary">Отлично</button>
-    </div>
-  </div>
-</div>
-
-<script src="CSInterface.js"></script>
-<script src="main.js?v=1.3.4"></script>
+  <div id="root"></div>
+  <script src="CSInterface.js"></script>
+  <script src="ui-bundle.js?v=1.3.5a"></script>
+  <script src="main.js?v=1.3.5a"></script>
 </body>
 </html>

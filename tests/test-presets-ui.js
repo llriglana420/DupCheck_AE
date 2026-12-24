@@ -1,144 +1,99 @@
+// Автотест интерфейса пресетов на реальном DOM (React UI + хост main.js).
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { createHarness, waitFor } = require('./helpers/panel-harness');
 
-const project = path.resolve(__dirname, '..');
-const mainSource = fs.readFileSync(path.join(project, 'main.js'), 'utf8');
-const expectedVersion = JSON.parse(fs.readFileSync(path.join(project, 'version.json'), 'utf8')).version;
+const lastScanItems = [{
+    ref: 0, type: 'footage', name: 'old name', fileName: 'old.psd', filePath: 'C:/old.psd',
+    folder: '', uses: 1, usedIn: 1, layerNames: [], layerNamesMore: 0,
+    suggested: 'GAME_old_asset_v01',
+    issues: [{ rule: 'template', level: 'error', cls: 'red', text: 'Имя не по шаблону' }],
+    hasIssues: true
+}];
 
-const elements = {};
-function element(id) {
-    if (!elements[id]) {
-        elements[id] = {
-            id: id,
-            disabled: false,
-            textContent: '',
-            className: '',
-            innerHTML: '',
-            style: {},
-            dataset: {},
-            value: id === 'scope' ? 'active' : '',
-            checked: id === 'marks' || id === 'tplUseType' || id === 'tplIncludeVersion',
-            listeners: {},
-            addEventListener: function (name, fn) { this.listeners[name] = fn; }
-        };
-    }
-    return elements[id];
-}
+async function run() {
+    const h = await createHarness({
+        remoteVersion: '1.3.5',
+        onXs: function (fn, args) {
+            if (fn === 'DUP_scanFiles') {
+                const preset = JSON.parse(args[0]);
+                return {
+                    ok: true,
+                    presetName: preset.name,
+                    counts: { items: 1, flagged: 1, errorItems: 1, sources: 1, comps: 0 },
+                    items: lastScanItems
+                };
+            }
+            if (fn === 'DUP_testNameTemplate') {
+                return { ok: true, suggested: 'GAME_test_asset_v01', issues: [], presetName: 'Игровой' };
+            }
+            return undefined; // стандартные ответы харнесса (DUP_info, DUP_check)
+        }
+    });
 
-const storage = {
-    'dupcheck.updateChannel': 'beta'
-};
-const xsCalls = [];
-const lastScan = {
-    ok: true,
-    presetName: 'Игровой',
-    counts: { items: 1, flagged: 1, errorItems: 1, sources: 1, comps: 0 },
-    items: [{
-        ref: 0, type: 'footage', name: 'old name', fileName: 'old.psd', filePath: 'C:/old.psd',
-        folder: '', uses: 1, usedIn: 1, layerNames: [], layerNamesMore: 0,
-        suggested: 'GAME_old_asset_v01',
-        issues: [{ rule: 'template', level: 'error', cls: 'red', text: 'Имя не по шаблону' }],
-        hasIssues: true
-    }]
-};
+    try {
+        // Панель не в состоянии busy перед началом кликов.
+        await waitFor(function () { return !h.elements.tabFilesBtn.disabled; }, 'готовность вкладок после старта');
+        h.fire('tabFilesBtn');
 
-function CSInterface() {}
-CSInterface.prototype.evalScript = function (script, callback) {
-    if (script.indexOf('try { $.evalFile(') === 0) {
-        setTimeout(function () { callback('ok'); }, 0);
+        await waitFor(function () { return h.xsCalls.filter(function (c) { return c.fn === 'DUP_scanFiles'; }).length >= 1; }, 'сканирование при открытии вкладки Файлы');
+        await new Promise(function (resolve) { setTimeout(resolve, 40); });
+        const scans1 = h.xsCalls.filter(function (c) { return c.fn === 'DUP_scanFiles'; });
+        assert.strictEqual(scans1.length, 1, 'Первое открытие вкладки запускает DUP_scanFiles один раз');
+        assert.strictEqual(JSON.parse(scans1[0].args[0]).prefix, 'PRJ', 'Дефолтный префикс PRJ передан в движок');
+
+        // Новый пресет и сохранение изменённых полей.
+        await waitFor(function () { return !h.elements.presetNew.disabled; }, 'кнопка Новый доступна');
+        h.fire('presetNew');
+        h.setInput('presetName', 'Игровой');
+        h.setInput('tplPrefix', 'GAME');
+        h.setSelect('tplVersionDigits', '2');
+        await waitFor(function () { return documentValue(h, 'presetName') === 'Игровой' && documentValue(h, 'tplPrefix') === 'GAME'; }, 'поля формы обновились');
+        h.fire('presetSave');
+
+        await waitFor(function () {
+            const raw = h.storage.getItem('dupcheck.namingPresets.v1');
+            if (!raw) return false;
+            const list = JSON.parse(raw);
+            return list.length === 2 && list[1].name === 'Игровой' && list[1].prefix === 'GAME' && list[1].versionDigits === 2;
+        }, 'В localStorage сохранены два пресета с новыми полями');
+
+        // Применение и отрисовка отчёта.
+        h.fire('presetApply');
+        await waitFor(function () { return h.xsCalls.filter(function (c) { return c.fn === 'DUP_scanFiles'; }).length >= 2; }, 'повторное сканирование');
+        await waitFor(function () { return h.elements.fileReport.innerHTML.indexOf('GAME_old_asset_v01') !== -1 && h.elements.fileStatus.textContent.indexOf('Пресет:') === 0; }, 'Предлагаемое имя и статус пресета в отчёте после второго сканирования');
+        const scans2 = h.xsCalls.filter(function (c) { return c.fn === 'DUP_scanFiles'; });
+        const applied = JSON.parse(scans2[scans2.length - 1].args[0]);
+        assert.strictEqual(applied.prefix, 'GAME');
+        assert.strictEqual(applied.name, 'Игровой');
+        assert(h.elements.fileReport.innerHTML.includes('>Ошибка</span>'), 'Метка Ошибка у issue уровня error');
+        assert(h.elements.fileStatus.textContent.includes('Пресет:'), 'Статус файлов содержит имя пресета');
+
+        // Тестер шаблона.
+        h.setInput('templateTestInput', 'my test name');
+        await waitFor(function () { return documentValue(h, 'templateTestInput') === 'my test name'; }, 'поле тестера заполнено');
+        h.fire('templateTestBtn');
+        await waitFor(function () {
+            return h.xsCalls.some(function (c) { return c.fn === 'DUP_testNameTemplate'; }) &&
+                h.elements.templateTestResult && h.elements.templateTestResult.innerHTML.indexOf('GAME_test_asset_v01') !== -1;
+        }, 'Результат тестера отрисован');
+        const testCall = h.xsCalls.filter(function (c) { return c.fn === 'DUP_testNameTemplate'; })[0];
+        assert.strictEqual(testCall.args[0], 'my test name');
+        assert.strictEqual(JSON.parse(testCall.args[1]).prefix, 'GAME');
+
+        console.log('OK: React UI пресетов — создание, сохранение в localStorage, применение, отчёт и тестер имени.');
+        h.cleanup();
+        process.exit(0);
         return;
+    } finally {
+        h.cleanup();
     }
-    const m = script.match(/^([A-Za-z0-9_]+)\(([\s\S]*)\)$/);
-    assert(m, 'Некорректный evalScript: ' + script);
-    const fn = m[1];
-    const args = m[2].trim() ? vm.runInNewContext('[' + m[2] + ']', {}) : [];
-    xsCalls.push({ fn: fn, args: args });
-    let resp = { ok: true };
-    if (fn === 'DUP_info') resp = { ok: true, version: expectedVersion, ae: '26.0' };
-    else if (fn === 'DUP_scanFiles') resp = lastScan;
-    else if (fn === 'DUP_testNameTemplate') resp = { ok: true, suggested: 'GAME_test_asset_v01', issues: [], presetName: 'Игровой' };
-    else if (fn === 'DUP_check') resp = { ok: false, empty: true };
-    setTimeout(function () { callback(JSON.stringify(resp)); }, 0);
-};
-
-const window = {
-    location: { pathname: '/index.html', reload: function () {} },
-    localStorage: {
-        getItem: function (k) { return Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : null; },
-        setItem: function (k, v) { storage[k] = String(v); }
-    },
-    addEventListener: function () {},
-    require: undefined,
-    cep_node: undefined
-};
-const context = vm.createContext({
-    window: window,
-    document: { getElementById: element },
-    CSInterface: CSInterface,
-    console: console,
-    setTimeout: setTimeout,
-    clearTimeout: clearTimeout,
-    Date: Date
-});
-
-vm.runInContext(mainSource, context, { filename: 'main.js' });
-
-function click(id) {
-    assert(elements[id] && elements[id].listeners.click, 'Нет click-обработчика у ' + id);
-    elements[id].listeners.click();
-}
-function wait(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
-(async function () {
-    // Открываем вкладку «Файлы» — запускается сканирование с пресетом по умолчанию.
-    click('tabFilesBtn');
-    await wait(30);
-    const scans1 = xsCalls.filter(function (c) { return c.fn === 'DUP_scanFiles'; });
-    assert.strictEqual(scans1.length, 1, 'Первое открытие вкладки запускает DUP_scanFiles');
-    const firstPreset = JSON.parse(scans1[0].args[0]);
-    assert.strictEqual(firstPreset.prefix, 'PRJ', 'Дефолтный префикс PRJ передан в движок');
+function documentValue(h, id) {
+    return h.document.getElementById(id).value;
+}
 
-    // Создаём новый профиль и сохраняем в него изменённые поля.
-    click('presetNew');
-    element('presetName').value = 'Игровой';
-    element('tplPrefix').value = 'GAME';
-    element('tplVersionDigits').value = '2';
-    click('presetSave');
-
-    const savedList = JSON.parse(storage['dupcheck.namingPresets.v1']);
-    assert.strictEqual(savedList.length, 2, 'В localStorage сохранены два пресета');
-    assert.strictEqual(savedList[1].name, 'Игровой');
-    assert.strictEqual(savedList[1].prefix, 'GAME');
-    assert.strictEqual(savedList[1].versionDigits, 2);
-
-    // Применяем и проверяем передачу пресета и отрисовку отчёта.
-    click('presetApply');
-    await wait(30);
-    const scans2 = xsCalls.filter(function (c) { return c.fn === 'DUP_scanFiles'; });
-    assert.strictEqual(scans2.length, 2);
-    const appliedPreset = JSON.parse(scans2[1].args[0]);
-    assert.strictEqual(appliedPreset.prefix, 'GAME');
-    assert.strictEqual(appliedPreset.name, 'Игровой');
-    assert(element('fileReport').innerHTML.includes('GAME_old_asset_v01'), 'В отчёте отображается предлагаемое имя');
-    assert(element('fileReport').innerHTML.includes('>Ошибка</span>'), 'У issue уровня error выводится метка Ошибка');
-    assert(element('fileStatus').textContent.includes('Пресет:'), 'Статус содержит имя применённого пресета');
-
-    // Тестер шаблона.
-    element('templateTestInput').value = 'my test name';
-    click('templateTestBtn');
-    await wait(30);
-    const tests = xsCalls.filter(function (c) { return c.fn === 'DUP_testNameTemplate'; });
-    assert.strictEqual(tests.length, 1, 'Тестер вызывает DUP_testNameTemplate');
-    assert.strictEqual(tests[0].args[0], 'my test name');
-    assert.strictEqual(JSON.parse(tests[0].args[1]).prefix, 'GAME');
-    assert(element('templateTestResult').innerHTML.includes('GAME_test_asset_v01'), 'Результат тестера отрисован');
-
-    console.log('OK: UI пресетов — создание, сохранение в localStorage, применение и тестер имени.');
-})().catch(function (e) {
+run().catch(function (e) {
     console.error(e);
     process.exit(1);
 });
