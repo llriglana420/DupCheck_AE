@@ -17,7 +17,7 @@
 
     // ==================== обновления с GitHub ====================
     var UPDATE_BASE = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE/main';
-    var PANEL_VER = '1.2.4';
+    var PANEL_VER = '1.2.5';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -422,17 +422,37 @@
         } catch (e) { done(String(e.message || e), ''); }
     }
 
-    function verToNum(v) {
-        var p = String(v || '0').split('.'), n = 0, i;
-        for (i = 0; i < 4; i++) n = n * 1000 + (parseInt(p[i], 10) || 0);
-        return n;
+    // Тестовые версии: 1.3.0a < 1.3.0b < 1.3.0.
+    // В manifest.xml буквенный суффикс не записывается — там остаётся числовая база.
+    function versionParts(v) {
+        var m = String(v || '').match(/^(\d+(?:\.\d+){1,3})(?:([a-z]))?$/);
+        if (!m) return null;
+        return { nums: m[1].split('.'), suffix: m[2] || '' };
+    }
+
+    function isValidVersion(v) {
+        return !!versionParts(v);
+    }
+
+    function compareVersions(a, b) {
+        var pa = versionParts(a), pb = versionParts(b), i, na, nb;
+        if (!pa || !pb) return 0;
+        for (i = 0; i < 4; i++) {
+            na = parseInt(pa.nums[i] || '0', 10) || 0;
+            nb = parseInt(pb.nums[i] || '0', 10) || 0;
+            if (na !== nb) return na < nb ? -1 : 1;
+        }
+        if (pa.suffix === pb.suffix) return 0;
+        if (!pa.suffix) return 1;
+        if (!pb.suffix) return -1;
+        return pa.suffix < pb.suffix ? -1 : 1;
     }
 
     function parseUpdateInfo(txt) {
         var info;
         try { info = JSON.parse(txt); }
         catch (e) { throw new Error('version.json не является корректным JSON.'); }
-        if (!info || !/^\d+(?:\.\d+){1,3}$/.test(String(info.version || ''))) {
+        if (!info || !isValidVersion(info.version)) {
             throw new Error('В version.json указана некорректная версия.');
         }
         if (!info.files || Object.prototype.toString.call(info.files) !== '[object Array]' ||
@@ -529,7 +549,7 @@
                 if (!silent) setStatus('Проверка обновлений не удалась: ' + e.message, 'err');
                 return;
             }
-            if (verToNum(info.version) > verToNum(PANEL_VER)) {
+            if (compareVersions(info.version, PANEL_VER) > 0) {
                 showUpdate(info);
                 if (!silent) setStatus('Доступна новая версия ' + info.version + ' (у вас ' + PANEL_VER + ').');
             } else {
@@ -591,7 +611,7 @@
                 setStatus('Обновление отменено: ' + e.message, 'err');
                 return;
             }
-            if (verToNum(info.version) <= verToNum(PANEL_VER)) {
+            if (compareVersions(info.version, PANEL_VER) <= 0) {
                 pendingUpdate = null;
                 el('updBanner').style.display = 'none';
                 setBusy(false);
@@ -740,7 +760,7 @@
         try {
             removeTree(ctx, safety);
             var restored = JSON.parse(ctx.fs.readFileSync(panelPath(ctx, root, 'version.json'), 'utf8'));
-            if (/^\d+(?:\.\d+){1,3}$/.test(String(restored.version || ''))) {
+            if (isValidVersion(String(restored.version || ''))) {
                 PANEL_VER = String(restored.version);
                 el('ver').textContent = 'v' + PANEL_VER;
             }
@@ -804,7 +824,7 @@
     // Старт: версия, резервная копия и первая проверка обновлений.
     callXS('DUP_info', [], function (r) {
         if (r.ok) {
-            if (/^\d+(?:\.\d+){1,3}$/.test(String(r.version || ''))) PANEL_VER = String(r.version);
+            if (isValidVersion(String(r.version || ''))) PANEL_VER = String(r.version);
             el('ver').textContent = 'v' + PANEL_VER;
             el('ae').textContent = '[AE ' + r.ae + ']';
         }
