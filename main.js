@@ -17,7 +17,7 @@
 
     // ==================== обновления с GitHub ====================
     var UPDATE_BASE = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE/main';
-    var PANEL_VER = '1.2.5';
+    var PANEL_VER = '1.3.0a';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -38,6 +38,9 @@
         el('updBtn').disabled = b;
         el('updSkip').disabled = b;
         el('rollbackBtn').disabled = b || !backupAvailable;
+        el('fileScan').disabled = b;
+        el('tabLayersBtn').disabled = b;
+        el('tabFilesBtn').disabled = b;
     }
 
     function esc(s) {
@@ -323,6 +326,114 @@
             }
         });
     }
+
+    // ==================== вкладка «Файлы» ====================
+    var fileData = null;
+    var filesLoaded = false;
+
+    function setFileStatus(text, isError) {
+        el('fileStatus').textContent = text;
+        el('fileStatus').className = isError ? 'err' : '';
+    }
+
+    function fileMatchesFilter(item, filterValue, query) {
+        if (filterValue === 'issues' && !item.hasIssues) return false;
+        if (filterValue === 'footage' && item.type !== 'footage') return false;
+        if (filterValue === 'comp' && item.type !== 'comp') return false;
+        if (!query) return true;
+        var hay = [item.name, item.fileName, item.filePath, item.folder, (item.layerNames || []).join(' ')].join(' ').toLowerCase();
+        return hay.indexOf(query) !== -1;
+    }
+
+    function renderFiles() {
+        var report = el('fileReport');
+        if (!fileData) { report.innerHTML = ''; return; }
+        var filterValue = el('fileFilter').value || 'issues';
+        var query = String(el('fileSearch').value || '').toLowerCase().replace(/^\s+|\s+$/g, '');
+        var html = '', shown = 0, items = fileData.items || [];
+
+        for (var i = 0; i < items.length; i++) {
+            var it = items[i];
+            if (!fileMatchesFilter(it, filterValue, query)) continue;
+            shown++;
+            var typeLabel = it.type === 'comp' ? 'Композиция' : 'Источник';
+            var useText = it.type === 'comp'
+                ? ('использований: ' + (it.uses || 0))
+                : ('слоёв: ' + (it.uses || 0) + ' · композиций: ' + (it.usedIn || 0));
+            html += '<div class="fitem"><div class="fitemTop">' +
+                '<span class="ftype">' + typeLabel + '</span>' +
+                '<span class="fname">' + esc(it.name) + '</span>' +
+                '<span class="fcount">' + useText + '</span>' +
+                '<button data-file-ref="' + it.ref + '" title="Выделить этот объект в Project">В Project</button></div>';
+
+            if (it.fileName) {
+                html += '<div class="fsub">Файл: <b>' + esc(it.fileName) + '</b>' +
+                    (it.filePath ? ' · ' + esc(it.filePath) : '') + '</div>';
+            }
+            if (it.folder) html += '<div class="fsub">Папка в Project: ' + esc(it.folder) + '</div>';
+            if (it.layerNames && it.layerNames.length) {
+                var layersText = it.layerNames.join(', ') +
+                    (it.layerNamesMore ? ' (ещё ' + it.layerNamesMore + ')' : '');
+                html += '<div class="fsub">Имена на слоях: ' + esc(layersText) + '</div>';
+            }
+            for (var j = 0; j < it.issues.length; j++) {
+                var issue = it.issues[j];
+                html += '<div class="fissue ' + (issue.cls === 'red' ? 'red' : '') + '">• ' + esc(issue.text) + '</div>';
+            }
+            html += '</div>';
+        }
+
+        if (!shown) {
+            var message = filterValue === 'issues' && !(fileData.items || []).length
+                ? 'В Project пока нет источников с файлами или композиций.'
+                : (filterValue === 'issues' ? 'Замечаний нет — показаны будут только объекты с проблемами. Можно выбрать «Все объекты».' : 'По текущему фильтру объектов нет.');
+            html = '<div class="fempty">' + esc(message) + '</div>';
+        }
+        report.innerHTML = html;
+        var c = fileData.counts || {};
+        setFileStatus('Объектов: ' + (c.items || 0) + ' · с замечаниями: ' + (c.flagged || 0) +
+            ' · источников: ' + (c.sources || 0) + ' · композиций: ' + (c.comps || 0) + ' · показано: ' + shown + '. Имена не изменялись.', false);
+    }
+
+    function scanFiles() {
+        if (busy) return;
+        setBusy(true);
+        setFileStatus('Собираю имена источников и использования в композициях…', false);
+        callXS('DUP_scanFiles', [], function (r) {
+            setBusy(false);
+            if (!r || !r.ok) {
+                setFileStatus('Не удалось проверить файлы: ' + ((r && r.error) || 'нет ответа движка'), true);
+                return;
+            }
+            fileData = r;
+            filesLoaded = true;
+            renderFiles();
+        });
+    }
+
+    function showPanelTab(name) {
+        var isLayers = name === 'layers';
+        el('layersView').style.display = isLayers ? 'flex' : 'none';
+        el('filesView').style.display = isLayers ? 'none' : 'flex';
+        el('tabLayersBtn').className = isLayers ? 'tabBtn active' : 'tabBtn';
+        el('tabFilesBtn').className = isLayers ? 'tabBtn' : 'tabBtn active';
+        if (!isLayers && !filesLoaded) scanFiles();
+    }
+
+    el('tabLayersBtn').addEventListener('click', function () { showPanelTab('layers'); });
+    el('tabFilesBtn').addEventListener('click', function () { showPanelTab('files'); });
+    el('fileScan').addEventListener('click', scanFiles);
+    el('fileFilter').addEventListener('change', renderFiles);
+    el('fileSearch').addEventListener('input', renderFiles);
+    el('fileReport').addEventListener('click', function (ev) {
+        var target = ev.target;
+        while (target && target !== el('fileReport') && !(target.dataset && target.dataset.fileRef != null)) target = target.parentNode;
+        if (!target || target === el('fileReport')) return;
+        callXS('DUP_revealProjectItem', [Number(target.dataset.fileRef)], function (r) {
+            if (r && r.ok) setFileStatus('Выделено в Project: ' + r.name, false);
+            else setFileStatus('Не удалось перейти: ' + ((r && r.error) || 'объект недоступен'), true);
+        });
+    });
 
     // ==================== обновления с GitHub ====================
     // Сеть и файлы обслуживает встроенный в CEP Node.js. ExtendScript больше

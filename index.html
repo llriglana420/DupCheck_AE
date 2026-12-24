@@ -113,6 +113,28 @@
   #title { font-weight: 600; font-size: 14px; }
   #title .ver { color: #8a8a8a; font-weight: 400; font-size: 12px; margin-left: 6px; }
   .sep { width: 1px; height: 20px; background: var(--border); }
+  .viewPane { flex: 1; min-height: 0; flex-direction: column; gap: 8px; }
+  #layersView { display: flex; }
+  #filesView { display: none; }
+  .tabs { gap: 4px; flex-wrap: nowrap; }
+  .tabBtn { border-bottom-left-radius: 0; border-bottom-right-radius: 0; color: #a8a8a8; }
+  .tabBtn.active { background: #35445a; border-color: #3a7bfd; color: #fff; }
+  .filesMeta { color: #9a9a9a; font-size: 12px; }
+  #fileStatus { color: #aaa; font-size: 12px; min-height: 18px; }
+  #fileStatus.err { color: #ff9a9c; }
+  #fileReport { flex: 1; overflow: auto; background: #1b1b1b; border: 1px solid var(--border);
+    border-radius: 4px; padding: 4px 0; }
+  .fitem { padding: 7px 10px; border-bottom: 1px solid #2d2d2d; }
+  .fitem:hover { background: #242424; }
+  .fitemTop { display: flex; align-items: center; gap: 8px; }
+  .ftype { width: 88px; flex: none; font-size: 10px; text-transform: uppercase; color: #8fa9c7; }
+  .fname { font-weight: 600; color: #eee; overflow-wrap: anywhere; }
+  .fcount { margin-left: auto; color: #999; font-size: 11px; flex: none; }
+  .fsub { margin-top: 3px; color: #929292; font-size: 11px; overflow-wrap: anywhere; }
+  .fissue { margin-top: 3px; font-size: 11px; color: #d0a7ff; overflow-wrap: anywhere; }
+  .fissue.red { color: #ff8587; }
+  .fempty { padding: 24px; text-align: center; color: #6fbf73; }
+  .updateBar { flex: none; }
 </style>
 </head>
 <body>
@@ -123,16 +145,9 @@
     <span id="ae" style="color:#8a8a8a"></span>
   </div>
 
-  <div class="row">
-    <label for="scope">Область:</label>
-    <select id="scope">
-      <option value="active">Активная композиция</option>
-      <option value="project">Весь проект</option>
-      <option value="selected">Выбранные в Project</option>
-    </select>
-    <label class="chk"><input type="checkbox" id="marks" checked> Ставить метки</label>
-    <span class="grow"></span>
-    <button id="rerun" class="primary">&#x27F3; Проверить</button>
+  <div class="row tabs">
+    <button id="tabLayersBtn" class="tabBtn active">Слои</button>
+    <button id="tabFilesBtn" class="tabBtn">Файлы</button>
   </div>
 
   <div id="status">Готово.</div>
@@ -142,23 +157,53 @@
     <button id="updBtn" class="primary">Обновить</button>
     <button id="updSkip">Позже</button>
   </div>
-  <div id="report"></div>
 
-  <div class="row">
-    <div id="legend">
-      <span><span class="dot red"></span>лишняя копия</span>
-      <span><span class="dot yellow"></span>внимание на имя композиции/папки</span>
-      <span><span class="dot purple"></span>«плохое имя»</span>
-      <span><span class="dot orange"></span>одинаковые имена композиций</span>
-      <span><span class="dot cyan"></span>имя в разных композициях</span>
+  <div id="layersView" class="viewPane">
+    <div class="row">
+      <label for="scope">Область:</label>
+      <select id="scope">
+        <option value="active">Активная композиция</option>
+        <option value="project">Весь проект</option>
+        <option value="selected">Выбранные в Project</option>
+      </select>
+      <label class="chk"><input type="checkbox" id="marks" checked> Ставить метки</label>
+      <span class="grow"></span>
+      <button id="rerun" class="primary">&#x27F3; Проверить</button>
     </div>
-    <span class="grow"></span>
-    <button id="import">Загрузить PSD из папки…</button>
+    <div id="report"></div>
+    <div class="row">
+      <div id="legend">
+        <span><span class="dot red"></span>лишняя копия</span>
+        <span><span class="dot yellow"></span>внимание на имя композиции/папки</span>
+        <span><span class="dot purple"></span>«плохое имя»</span>
+        <span><span class="dot orange"></span>одинаковые имена композиций</span>
+        <span><span class="dot cyan"></span>имя в разных композициях</span>
+      </div>
+      <span class="grow"></span>
+      <button id="import">Загрузить PSD из папки…</button>
+      <button id="saveTxt">Сохранить отчёт…</button>
+      <button id="saveJson">Сохранить JSON…</button>
+    </div>
+  </div>
+
+  <div id="filesView" class="viewPane">
+    <div class="row">
+      <select id="fileFilter" title="Какие объекты показывать">
+        <option value="issues">Только с замечаниями</option>
+        <option value="all">Все объекты</option>
+        <option value="footage">Только источники</option>
+        <option value="comp">Только композиции</option>
+      </select>
+      <input id="fileSearch" type="text" placeholder="Поиск по имени или пути…" style="flex:1;min-width:150px;padding:5px 8px;background:#2e2e2e;color:#d6d6d6;border:1px solid #3f3f3f;border-radius:4px;font:inherit"/>
+      <button id="fileScan">Обновить список</button>
+    </div>
+    <div id="fileStatus">В этом режиме имена и файлы не изменяются.</div>
+    <div id="fileReport"></div>
+  </div>
+
+  <div class="row updateBar">
     <button id="checkUpdBtn" title="Проверить новую версию на GitHub">Проверить обновления</button>
     <button id="rollbackBtn" disabled title="Вернуть предыдущую версию из _backup">&#8617; Откатить</button>
-    <span class="sep"></span>
-    <button id="saveTxt">Сохранить отчёт…</button>
-    <button id="saveJson">Сохранить JSON…</button>
   </div>
 </div>
 
