@@ -18,7 +18,7 @@
     // ==================== обновления с GitHub ====================
     var UPDATE_RAW_ROOT = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
     var UPDATE_API_BASE = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
-    var PANEL_VER = '1.3.4a';
+    var PANEL_VER = '1.3.4b';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -39,6 +39,7 @@
         el('updBtn').disabled = b;
         el('updSkip').disabled = b;
         el('rollbackBtn').disabled = b || !backupAvailable;
+        el('stableRollbackBtn').disabled = b;
         el('fileScan').disabled = b;
         el('presetApply').disabled = b;
         el('presetSave').disabled = b;
@@ -927,6 +928,7 @@
             backupAvailable = hasCompleteBackup(ctx, panelRoot(ctx));
         } catch (e) { backupAvailable = false; }
         el('rollbackBtn').disabled = busy || !backupAvailable;
+        el('stableRollbackBtn').disabled = busy;
     }
 
     function showUpdate(info) {
@@ -1133,6 +1135,115 @@
 
     // Пакет скачивается в %TEMP%, затем Node.js создаёт бэкап и заменяет
     // файлы. Если замена прервалась, уже изменённые файлы восстанавливаются.
+    // Общая установка скачанного пакета из точного SHA: %TEMP% -> проверка целостности ->
+    // бэкап текущих файлов в _backup -> копирование 6 файлов (с автооткатом при ошибке) ->
+    // жёсткая перезагрузка движка и окна. opts.switchToMain переключает канал на Stable.
+    function installPackageFromBase(pack, opts) {
+        opts = opts || {};
+        var info = pack.info, packageBase = pack.base;
+        var ctx, root, stage;
+        try {
+            ctx = getUpdaterContext();
+            root = panelRoot(ctx);
+            stage = ctx.fs.mkdtempSync(ctx.path.join(ctx.os.tmpdir(), 'dupcheck-update-'));
+        } catch (e) {
+            setBusy(false);
+            setStatus('Не удалось создать временную папку в %TEMP%: ' + String(e.message || e), 'err');
+            return;
+        }
+
+        function abortUpdate(message) {
+            try { removeTree(ctx, stage); } catch (ignore) {}
+            syncBackupButton();
+            setBusy(false);
+            setStatus(message, 'err');
+        }
+
+        function install() {
+            setStatus(opts.statusPrefix || 'Файлы скачаны. Создаю бэкап и устанавливаю обновление…', 'busy');
+            var backup = ctx.path.join(root, '_backup');
+            try { copyPanelFiles(ctx, root, backup); }
+            catch (backupError) {
+                abortUpdate('Обновление отменено — бэкап не удался: ' +
+                    String(backupError.message || backupError) + '. Текущая версия не изменена.');
+                return;
+            }
+
+            var replaced = [];
+            try {
+                for (var i = 0; i < UPDATE_FILES.length; i++) {
+                    var rel = UPDATE_FILES[i];
+                    var target = panelPath(ctx, root, rel);
+                    ensureDir(ctx, ctx.path.dirname(target));
+                    replaced.push(rel);
+                    ctx.fs.copyFileSync(panelPath(ctx, stage, rel), target);
+                }
+            } catch (installError) {
+                var rollbackErrors = [];
+                for (var j = 0; j < replaced.length; j++) {
+                    try {
+                        ctx.fs.copyFileSync(panelPath(ctx, backup, replaced[j]), panelPath(ctx, root, replaced[j]));
+                    } catch (restoreError) { rollbackErrors.push(replaced[j] + ': ' + String(restoreError.message || restoreError)); }
+                }
+                var message = 'Обновление не установлено: ' + String(installError.message || installError);
+                if (!rollbackErrors.length) message += '. Прежняя версия восстановлена.';
+                else message += '. Ошибки восстановления: ' + rollbackErrors.join('; ');
+                abortUpdate(message);
+                return;
+            }
+
+            try { removeTree(ctx, stage); } catch (ignoreCleanup) {}
+            PANEL_VER = info.version;
+            backupAvailable = true;
+            pendingUpdate = null;
+            el('ver').textContent = 'v' + PANEL_VER;
+            el('updBanner').style.display = 'none';
+            if (opts.switchToMain) {
+                el('updateChannel').value = 'main';
+                storeSet('dupcheck.updateChannel', 'main');
+            }
+            setBusy(false);
+            var doneMessage = opts.doneMessage || ('Обновлено до ' + PANEL_VER + '.');
+            restartCepPanel(doneMessage, PANEL_VER);
+        }
+
+        var idx = 0;
+        function next() {
+            if (idx >= UPDATE_FILES.length) { install(); return; }
+            var rel = UPDATE_FILES[idx++];
+            setStatus('Скачиваю ' + rel + ' (' + idx + '/' + UPDATE_FILES.length + ')…', 'busy');
+            httpGet(packageBase + '/' + rel, function (downloadError, body) {
+                if (downloadError) {
+                    abortUpdate('Не удалось скачать ' + rel + ': ' + downloadError + '. Текущая версия не изменена.');
+                    return;
+                }
+                if (rel === 'jsx/dupcheck.jsxbin' && body.indexOf('@JSXBIN@ES@') !== 0) {
+                    abortUpdate('Файл движка JSXBIN повреждён. Текущая версия не изменена.');
+                    return;
+                }
+                if (rel === 'version.json') {
+                    try {
+                        if (parseUpdateInfo(body).version !== info.version) throw new Error('версия изменилась во время загрузки');
+                    } catch (e) {
+                        abortUpdate('Пакет обновления несогласован: ' + e.message);
+                        return;
+                    }
+                }
+                try {
+                    var target = panelPath(ctx, stage, rel);
+                    ensureDir(ctx, ctx.path.dirname(target));
+                    ctx.fs.writeFileSync(target, body, 'utf8');
+                } catch (writeError) {
+                    abortUpdate('Не удалось подготовить ' + rel + ': ' +
+                        String(writeError.message || writeError) + '. Текущая версия не изменена.');
+                    return;
+                }
+                next();
+            });
+        }
+        next();
+    }
+
     function runUpdate() {
         if (busy) return;
         setBusy(true);
@@ -1143,7 +1254,7 @@
                 setStatus('Не удалось получить пакет обновления: ' + (err || 'пустой ответ'), 'err');
                 return;
             }
-            var info = pack.info, packageBase = pack.base;
+            var info = pack.info;
             if (compareVersions(info.version, PANEL_VER) <= 0) {
                 pendingUpdate = null;
                 el('updBanner').style.display = 'none';
@@ -1151,104 +1262,44 @@
                 setStatus('Уже установлена актуальная версия ' + PANEL_VER + '.');
                 return;
             }
+            installPackageFromBase(pack, { doneMessage: 'Обновлено до ' + info.version + '.' });
+        });
+    }
 
-            var ctx, root, stage;
-            try {
-                ctx = getUpdaterContext();
-                root = panelRoot(ctx);
-                stage = ctx.fs.mkdtempSync(ctx.path.join(ctx.os.tmpdir(), 'dupcheck-update-'));
-            } catch (e) {
+    // Возврат на последнюю СТАБИЛЬНУЮ числовую версию из ветки main (без букв).
+    // Разрешён явный откат с более новой тестовой сборки; текущая версия бэкапится в _backup.
+    function runStableRollback() {
+        if (busy) return;
+        setBusy(true);
+        setStatus('Ищу последний стабильный релиз в канале Stable…', 'busy');
+        fetchRemotePackage(function (err, pack) {
+            if (err || !pack) {
                 setBusy(false);
-                setStatus('Не удалось создать временную папку в %TEMP%: ' + String(e.message || e), 'err');
+                setStatus('Не удалось получить стабильный релиз: ' + (err || 'пустой ответ') + '. Текущая версия не изменена.', 'err');
                 return;
             }
-
-            function abortUpdate(message) {
-                try { removeTree(ctx, stage); } catch (ignore) {}
-                syncBackupButton();
+            var info = pack.info;
+            var parts = versionParts(info.version);
+            if (!parts || parts.suffix) {
                 setBusy(false);
-                setStatus(message, 'err');
+                setStatus('В канале Stable ожидалась числовая версия без букв, а получена ' + info.version + '. Возврат отменён, файлы не тронуты.', 'err');
+                return;
             }
-
-            function install() {
-                setStatus('Файлы скачаны. Создаю бэкап и устанавливаю обновление…', 'busy');
-                var backup = ctx.path.join(root, '_backup');
-                try { copyPanelFiles(ctx, root, backup); }
-                catch (backupError) {
-                    abortUpdate('Обновление отменено — бэкап не удался: ' +
-                        String(backupError.message || backupError) + '. Текущая версия не изменена.');
-                    return;
-                }
-
-                var replaced = [];
-                try {
-                    for (var i = 0; i < UPDATE_FILES.length; i++) {
-                        var rel = UPDATE_FILES[i];
-                        var target = panelPath(ctx, root, rel);
-                        ensureDir(ctx, ctx.path.dirname(target));
-                        replaced.push(rel);
-                        ctx.fs.copyFileSync(panelPath(ctx, stage, rel), target);
-                    }
-                } catch (installError) {
-                    var rollbackErrors = [];
-                    for (var j = 0; j < replaced.length; j++) {
-                        try {
-                            ctx.fs.copyFileSync(panelPath(ctx, backup, replaced[j]), panelPath(ctx, root, replaced[j]));
-                        } catch (restoreError) { rollbackErrors.push(replaced[j] + ': ' + String(restoreError.message || restoreError)); }
-                    }
-                    var message = 'Обновление не установлено: ' + String(installError.message || installError);
-                    if (!rollbackErrors.length) message += '. Прежняя версия восстановлена.';
-                    else message += '. Ошибки восстановления: ' + rollbackErrors.join('; ');
-                    abortUpdate(message);
-                    return;
-                }
-
-                try { removeTree(ctx, stage); } catch (ignoreCleanup) {}
-                PANEL_VER = info.version;
-                backupAvailable = true;
+            if (info.version === PANEL_VER) {
+                el('updateChannel').value = 'main';
+                storeSet('dupcheck.updateChannel', 'main');
                 pendingUpdate = null;
-                el('ver').textContent = 'v' + PANEL_VER;
                 el('updBanner').style.display = 'none';
                 setBusy(false);
-                restartCepPanel('Обновлено до ' + PANEL_VER + '.', PANEL_VER);
+                setStatus('У вас уже установлена стабильная версия ' + PANEL_VER + '. Канал переключён на Stable.', '');
+                return;
             }
-
-            var idx = 0;
-            function next() {
-                if (idx >= UPDATE_FILES.length) { install(); return; }
-                var rel = UPDATE_FILES[idx++];
-                setStatus('Скачиваю ' + rel + ' (' + idx + '/' + UPDATE_FILES.length + ')…', 'busy');
-                httpGet(packageBase + '/' + rel, function (downloadError, body) {
-                    if (downloadError) {
-                        abortUpdate('Не удалось скачать ' + rel + ': ' + downloadError + '. Текущая версия не изменена.');
-                        return;
-                    }
-                    if (rel === 'jsx/dupcheck.jsxbin' && body.indexOf('@JSXBIN@ES@') !== 0) {
-                        abortUpdate('Файл движка JSXBIN повреждён. Текущая версия не изменена.');
-                        return;
-                    }
-                    if (rel === 'version.json') {
-                        try {
-                            if (parseUpdateInfo(body).version !== info.version) throw new Error('версия изменилась во время загрузки');
-                        } catch (e) {
-                            abortUpdate('Пакет обновления несогласован: ' + e.message);
-                            return;
-                        }
-                    }
-                    try {
-                        var target = panelPath(ctx, stage, rel);
-                        ensureDir(ctx, ctx.path.dirname(target));
-                        ctx.fs.writeFileSync(target, body, 'utf8');
-                    } catch (writeError) {
-                        abortUpdate('Не удалось подготовить ' + rel + ': ' +
-                            String(writeError.message || writeError) + '. Текущая версия не изменена.');
-                        return;
-                    }
-                    next();
-                });
-            }
-            next();
-        });
+            installPackageFromBase(pack, {
+                switchToMain: true,
+                doneMessage: 'Установлена стабильная версия ' + info.version + '.',
+                statusPrefix: 'Файлы стабильного релиза скачаны. Создаю бэкап текущей версии и возвращаю Stable…'
+            });
+        }, 'main');
     }
 
     function runRollback() {
@@ -1414,6 +1465,7 @@
     el('updBtn').addEventListener('click', runUpdate);
     el('updSkip').addEventListener('click', function () { el('updBanner').style.display = 'none'; });
     el('rollbackBtn').addEventListener('click', runRollback);
+    el('stableRollbackBtn').addEventListener('click', runStableRollback);
 
     rerunBtn.addEventListener('click', refresh);
     scopeSel.addEventListener('change', refresh);

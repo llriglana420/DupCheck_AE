@@ -467,6 +467,69 @@ async function testChannelSwitch() {
     }
 }
 
+async function testStableRollbackToMain() {
+    const mainSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const betaSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const h = createHarness({
+        currentVersion: '1.4.0b',
+        branchVersions: { main: '1.3.3', beta: '1.4.0b' },
+        commitSha: mainSha,
+        betaCommitSha: betaSha,
+        nodeMode: 'cep_node',
+        storageSeed: { 'dupcheck.updateChannel': 'beta' }
+    });
+    try {
+        await new Promise(function (resolve) { setTimeout(resolve, 60); });
+        assert.strictEqual(h.elements.updateChannel.value, 'beta');
+        h.fire('stableRollbackBtn');
+        await waitFor(function () { return h.reloadCount() === 1; }, 'перезагрузка после возврата на стабильную');
+
+        assert.strictEqual(JSON.parse(fs.readFileSync(filePath(h.root, 'version.json'), 'utf8')).version, '1.3.3', 'С на диск установлена числовая 1.3.3 из main');
+        assert.strictEqual(h.elements.ver.textContent, 'v1.3.3');
+        assert.strictEqual(h.elements.updateChannel.value, 'main', 'Канал переключён на Stable');
+        assert.strictEqual(h.elements.status.textContent.indexOf('Установлена стабильная версия 1.3.3.'), 0, 'Понятный статус стабильного возврата');
+        assert.strictEqual(h.elements.status.textContent.indexOf('1.4.0b') !== -1, false);
+        assert.strictEqual(JSON.parse(fs.readFileSync(filePath(path.join(h.root, '_backup'), 'version.json'), 'utf8')).version, '1.4.0b', 'Прежняя тестовая версия сохранена в _backup');
+        assert(h.requests.some(function (u) { return u.indexOf(apiBase + '/commits/main') === 0; }), 'Запрошена именно ветка main, а не beta');
+        assert(h.requests.some(function (u) { return u.indexOf(rawRoot + '/' + mainSha + '/version.json') === 0; }), 'version.json скачан из точного SHA ветки main');
+        assert(h.engineReloads.length >= 1, 'После стабильного возврата выполнена перезагрузка движка');
+    } finally {
+        h.cleanup();
+    }
+
+    // Защита: если в main вдруг попала версия с буквой, возврат отменяется.
+    const dirty = createHarness({
+        currentVersion: '1.4.0b',
+        branchVersions: { main: '1.3.4a', beta: '1.4.0b' },
+        storageSeed: { 'dupcheck.updateChannel': 'beta' }
+    });
+    try {
+        await new Promise(function (resolve) { setTimeout(resolve, 60); });
+        dirty.fire('stableRollbackBtn');
+        await waitFor(function () { return dirty.elements.status.textContent.indexOf('числовая версия без букв') !== -1; }, 'отказ от буквенной версии в main');
+        assertPanel(dirty.root, dirty.oldSnapshot);
+        assert.strictEqual(dirty.reloadCount(), 0, 'Без перезагрузки при отмене');
+    } finally {
+        dirty.cleanup();
+    }
+
+    // Если уже стоит та же числовая версия — просто переключаем канал без переустановки.
+    const same = createHarness({
+        currentVersion: '1.3.3',
+        branchVersions: { main: '1.3.3', beta: '1.4.0b' },
+        storageSeed: { 'dupcheck.updateChannel': 'beta' }
+    });
+    try {
+        await new Promise(function (resolve) { setTimeout(resolve, 60); });
+        same.fire('stableRollbackBtn');
+        await waitFor(function () { return same.elements.updateChannel.value === 'main'; }, 'переключение канала при совпадающей версии');
+        assert.strictEqual(same.elements.status.textContent.indexOf('У вас уже установлена стабильная версия 1.3.3'), 0);
+        assert.strictEqual(same.reloadCount(), 0);
+    } finally {
+        same.cleanup();
+    }
+}
+
 async function testHardReloadRetriesOnStaleEngine() {
     const h = createHarness({
         remoteVersion: '1.3.4',
@@ -519,6 +582,7 @@ async function testStartupEngineSelfHeal() {
     await testChannelSwitch();
     await testHardReloadRetriesOnStaleEngine();
     await testStartupEngineSelfHeal();
+    await testStableRollbackToMain();
     console.log('OK: SHA-пакет, Atom fallback, каналы Stable/Beta, обновление, откат, версии и окно.');
 })().catch(function (error) {
     console.error(error.stack || error);
