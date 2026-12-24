@@ -8,7 +8,9 @@ const { EventEmitter } = require('events');
 const project = path.resolve(__dirname, '..');
 const mainSource = fs.readFileSync(path.join(project, 'main.js'), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(path.join(project, 'version.json'), 'utf8'));
-const base = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE/main';
+const rawRoot = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
+const apiBase = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
+const defaultSha = '1111111111111111111111111111111111111111';
 
 function ensureDir(dir) {
     fs.mkdirSync(dir, { recursive: true });
@@ -19,7 +21,11 @@ function filePath(root, rel) {
 }
 
 function fileBody(rel, version, prefix) {
-    if (rel === 'version.json') return JSON.stringify({ version: version, files: manifest.files });
+    if (rel === 'version.json') {
+        const data = { version: version, files: manifest.files };
+        if (manifest.notes) data.notes = manifest.notes;
+        return JSON.stringify(data);
+    }
     if (rel === 'jsx/dupcheck.jsxbin') return '@JSXBIN@ES@2.0@' + prefix;
     return prefix + ':' + rel;
 }
@@ -48,6 +54,8 @@ function createHarness(options) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dupcheck-panel-test-'));
     const currentVersion = options.currentVersion || '1.1.1';
     let reloadCount = 0;
+    let activeSha = options.commitSha || defaultSha;
+    let shaSequence = 0;
     const engineReloads = [];
     writePanel(root, currentVersion, 'old');
     const oldSnapshot = snapshot(root);
@@ -61,7 +69,7 @@ function createHarness(options) {
                 textContent: '',
                 className: '',
                 innerHTML: '',
-                style: { display: id === 'updBanner' ? 'none' : '' },
+                style: { display: (id === 'updBanner' || id === 'updNotesOverlay') ? 'none' : '' },
                 dataset: {},
                 value: id === 'scope' ? 'active' : '',
                 checked: id === 'marks',
@@ -71,7 +79,7 @@ function createHarness(options) {
         }
         return elements[id];
     }
-    ['updBanner', 'updVer', 'status', 'ver'].forEach(element);
+    ['updBanner', 'updVer', 'status', 'ver', 'updNotesOverlay', 'updNotesVersion', 'updNotesList'].forEach(element);
 
     let installFailureInjected = false;
     const fsProxy = Object.create(fs);
@@ -101,12 +109,20 @@ function createHarness(options) {
                 res.resume = function () {};
                 res.destroy = function () {};
                 let body = '';
-                if (cleanUrl === base + '/version.json') {
+                const expectedRaw = rawRoot + '/' + activeSha + '/';
+                if (cleanUrl === apiBase + '/commits/main') {
                     res.statusCode = 200;
-                    body = JSON.stringify({ version: options.remoteVersion, files: manifest.files });
+                    body = JSON.stringify({ sha: activeSha });
+                } else if (cleanUrl.indexOf(expectedRaw) !== 0) {
+                    res.statusCode = 404;
                 } else {
-                    const rel = cleanUrl.slice((base + '/').length);
-                    if (rel === options.failFile) {
+                    const rel = cleanUrl.slice(expectedRaw.length);
+                    if (rel === 'version.json') {
+                        res.statusCode = 200;
+                        const info = { version: options.remoteVersion, files: manifest.files };
+                        if (manifest.notes) info.notes = manifest.notes;
+                        body = JSON.stringify(info);
+                    } else if (rel === options.failFile) {
                         res.statusCode = 503;
                     } else {
                         res.statusCode = 200;
@@ -152,6 +168,11 @@ function createHarness(options) {
         location: { pathname: '/index.html', reload: function () { reloadCount++; } },
         require: options.nodeMode === 'cep_node' ? undefined : nodeRequire,
         cep_node: options.nodeMode === 'cep_node' ? { require: nodeRequire } : undefined,
+        localStorage: {
+            _data: Object.assign({}, options.storageSeed || {}),
+            getItem: function (k) { return Object.prototype.hasOwnProperty.call(this._data, k) ? this._data[k] : null; },
+            setItem: function (k, v) { this._data[k] = String(v); }
+        },
         addEventListener: function () {}
     };
     const context = vm.createContext({
@@ -170,7 +191,11 @@ function createHarness(options) {
         oldSnapshot: oldSnapshot,
         elements: elements,
         requests: requests,
-        setRemoteVersion: function (version) { options.remoteVersion = version; },
+        setRemoteVersion: function (version) {
+            options.remoteVersion = version;
+            shaSequence++;
+            activeSha = shaSequence.toString(16).padStart(40, '0');
+        },
         reloadCount: function () { return reloadCount; },
         engineReloads: engineReloads,
         fire: function (id) {
@@ -201,6 +226,9 @@ async function testSuccessAndRollback() {
             assert.strictEqual(fs.readFileSync(filePath(path.join(h.root, '_backup'), rel), 'utf8'), h.oldSnapshot[rel], 'бэкап ' + rel);
         }
         assert.strictEqual(h.elements.ver.textContent, 'v1.2.0');
+        assert(h.requests.some(function (u) { return u.indexOf(apiBase + '/commits/main') === 0; }), 'SHA коммита должен запрашиваться через GitHub API');
+        assert(h.requests.some(function (u) { return u.indexOf(rawRoot + '/' + defaultSha + '/main.js') === 0; }), 'Файлы должны скачиваться по точному SHA');
+        assert(!h.requests.some(function (u) { return u.indexOf(rawRoot + '/main/') === 0; }), 'Нельзя скачивать пакет по плавающему /main/');
         await waitFor(function () { return h.reloadCount() === 1; }, 'перезагрузка CEP после обновления');
         assert.strictEqual(h.engineReloads.length, 1, 'JSXBIN должен быть загружен перед перезагрузкой CEP');
         assert(h.engineReloads[0].includes('jsx/dupcheck.jsxbin'), 'В reload должен передаваться JSXBIN');
@@ -288,13 +316,40 @@ async function testPrereleaseRejectsOlderAndInvalid() {
     }
 }
 
+async function testUpdateNotesWindow() {
+    assert(Array.isArray(manifest.notes) && manifest.notes.length > 0, 'В version.json должны быть notes для теста.');
+    const h = createHarness({
+        remoteVersion: '1.3.1a',
+        currentVersion: '1.3.1a',
+        storageSeed: { 'dupcheck.lastVersionSeen': '1.3.0a' }
+    });
+    try {
+        await waitFor(function () { return h.elements.updNotesOverlay.style.display === 'flex'; }, 'окно «Что нового»');
+        assert.strictEqual(h.elements.updNotesVersion.textContent, 'Переход: 1.3.0a → 1.3.1a');
+        assert(h.elements.updNotesList.innerHTML.includes(manifest.notes[0]), 'В окне показываются notes из version.json');
+        h.fire('updNotesClose');
+        assert.strictEqual(h.elements.updNotesOverlay.style.display, 'none', 'Окно закрывается кнопкой');
+    } finally {
+        h.cleanup();
+    }
+
+    const fresh = createHarness({ remoteVersion: '1.3.1a', currentVersion: '1.3.1a' });
+    try {
+        await new Promise(function (resolve) { setTimeout(resolve, 60); });
+        assert.strictEqual(fresh.elements.updNotesOverlay.style.display, 'none', 'При первом запуске окно не показывается');
+    } finally {
+        fresh.cleanup();
+    }
+}
+
 (async function () {
     await testSuccessAndRollback();
     await testDownloadFailure();
     await testInstallFailure();
     await testPrereleaseSequence();
     await testPrereleaseRejectsOlderAndInvalid();
-    console.log('OK: обновление, откат, восстановление и цепочка версий a → b → финал.');
+    await testUpdateNotesWindow();
+    console.log('OK: SHA-пакет, обновление, откат, версии a → b → финал и окно «Что нового».');
 })().catch(function (error) {
     console.error(error.stack || error);
     process.exit(1);

@@ -87,7 +87,8 @@ vm.createContext(context);
 vm.runInContext(source, context, { filename: 'dupcheck.jsx' });
 
 const info = JSON.parse(context.DUP_info());
-assert.strictEqual(info.version, '1.3.0', 'Версия движка должна быть финальной');
+const expectedVersion = JSON.parse(fs.readFileSync(path.join(project, 'version.json'), 'utf8')).version;
+assert.strictEqual(info.version, expectedVersion, 'Версия движка должна совпадать с version.json');
 
 const result = JSON.parse(context.DUP_scanFiles());
 assert.strictEqual(result.ok, true, result.error || 'scan failed');

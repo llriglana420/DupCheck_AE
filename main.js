@@ -16,8 +16,9 @@
     var backupAvailable = false;
 
     // ==================== обновления с GitHub ====================
-    var UPDATE_BASE = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE/main';
-    var PANEL_VER = '1.3.0';
+    var UPDATE_RAW_ROOT = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
+    var UPDATE_API_BASE = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
+    var PANEL_VER = '1.3.1a';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -566,6 +567,9 @@
         if (!info || !isValidVersion(info.version)) {
             throw new Error('В version.json указана некорректная версия.');
         }
+        if (info.notes != null && (Object.prototype.toString.call(info.notes) !== '[object Array]' || info.notes.length > 30)) {
+            throw new Error('В version.json указан некорректный список notes.');
+        }
         if (!info.files || Object.prototype.toString.call(info.files) !== '[object Array]' ||
             info.files.length !== UPDATE_FILES.length) {
             throw new Error('Список файлов в version.json неполный.');
@@ -635,9 +639,32 @@
         el('updBanner').style.display = '';
     }
 
+    // Сначала получаем SHA коммита из GitHub API, затем берём version.json и файлы
+    // только из raw/<sha>/... — без кэша ветки main и без смешивания версий файлов.
+    function fetchRemotePackage(cb) {
+        httpGet(UPDATE_API_BASE + '/commits/main', function (err, txt) {
+            if (err) { cb('GitHub API: ' + err, null); return; }
+            var data, sha = '';
+            try { data = JSON.parse(txt); sha = String(data.sha || ''); } catch (e) {
+                cb('GitHub API вернул некорректный ответ.', null); return;
+            }
+            if (!/^[0-9a-f]{40}$/i.test(sha)) {
+                cb('GitHub API не вернул SHA коммита.', null); return;
+            }
+            var base = UPDATE_RAW_ROOT + '/' + sha;
+            httpGet(base + '/version.json', function (vErr, versionText) {
+                if (vErr) { cb('version.json по SHA: ' + vErr, null); return; }
+                var info;
+                try { info = parseUpdateInfo(versionText); }
+                catch (e) { cb(e.message, null); return; }
+                cb(null, { info: info, base: base, sha: sha });
+            });
+        });
+    }
+
     // silent=true — фоновая проверка без смены статуса при ошибке.
     function checkUpdates(silent) {
-        if (!UPDATE_BASE || updateCheckBusy || busy) return;
+        if (!UPDATE_API_BASE || updateCheckBusy || busy) return;
         updateCheckBusy = true;
         if (!silent) {
             setBusy(true);
@@ -647,22 +674,16 @@
             updateCheckBusy = false;
             if (!silent) setBusy(false);
         }
-        httpGet(UPDATE_BASE + '/version.json', function (err, txt) {
-            if (err) {
+        fetchRemotePackage(function (err, pack) {
+            if (err || !pack) {
                 finish();
-                if (!silent) setStatus('Проверка обновлений не удалась: ' + err, 'err');
+                if (!silent) setStatus('Проверка обновлений не удалась: ' + (err || 'пустой ответ'), 'err');
                 return;
             }
-            var info;
-            try { info = parseUpdateInfo(txt); }
-            catch (e) {
-                finish();
-                if (!silent) setStatus('Проверка обновлений не удалась: ' + e.message, 'err');
-                return;
-            }
+            var info = pack.info;
             if (compareVersions(info.version, PANEL_VER) > 0) {
                 showUpdate(info);
-                if (!silent) setStatus('Доступна новая версия ' + info.version + ' (у вас ' + PANEL_VER + ').');
+                if (!silent) setStatus('Доступна новая версия ' + info.version + ' (у вас ' + PANEL_VER + ', коммит ' + pack.sha.slice(0, 7) + ').');
             } else {
                 pendingUpdate = null;
                 el('updBanner').style.display = 'none';
@@ -708,20 +729,14 @@
     function runUpdate() {
         if (busy) return;
         setBusy(true);
-        setStatus('Проверяю пакет обновления…', 'busy');
-        httpGet(UPDATE_BASE + '/version.json', function (err, txt) {
-            if (err) {
+        setStatus('Проверяю пакет обновления по точному коммиту…', 'busy');
+        fetchRemotePackage(function (err, pack) {
+            if (err || !pack) {
                 setBusy(false);
-                setStatus('Не удалось получить version.json: ' + err, 'err');
+                setStatus('Не удалось получить пакет обновления: ' + (err || 'пустой ответ'), 'err');
                 return;
             }
-            var info;
-            try { info = parseUpdateInfo(txt); }
-            catch (e) {
-                setBusy(false);
-                setStatus('Обновление отменено: ' + e.message, 'err');
-                return;
-            }
+            var info = pack.info, packageBase = pack.base;
             if (compareVersions(info.version, PANEL_VER) <= 0) {
                 pendingUpdate = null;
                 el('updBanner').style.display = 'none';
@@ -796,7 +811,7 @@
                 if (idx >= UPDATE_FILES.length) { install(); return; }
                 var rel = UPDATE_FILES[idx++];
                 setStatus('Скачиваю ' + rel + ' (' + idx + '/' + UPDATE_FILES.length + ')…', 'busy');
-                httpGet(UPDATE_BASE + '/' + rel, function (downloadError, body) {
+                httpGet(packageBase + '/' + rel, function (downloadError, body) {
                     if (downloadError) {
                         abortUpdate('Не удалось скачать ' + rel + ': ' + downloadError + '. Текущая версия не изменена.');
                         return;
@@ -882,6 +897,72 @@
         restartCepPanel('Откат выполнен (' + UPDATE_FILES.length + ' файлов).');
     }
 
+    // ==================== окно «Что нового» ====================
+    var NOTES_LAST_KEY = 'dupcheck.lastVersionSeen';
+    var NOTES_SHOWN_KEY = 'dupcheck.updateNotesShownFor';
+    var currentNotesUrl = '';
+
+    function storeGet(key) {
+        try { return window.localStorage ? window.localStorage.getItem(key) : null; }
+        catch (e) { return null; }
+    }
+
+    function storeSet(key, value) {
+        try { if (window.localStorage) window.localStorage.setItem(key, value); }
+        catch (ignore) {}
+    }
+
+    function readPanelVersionFile(ctx, root, subdir) {
+        var p = panelPath(ctx, subdir ? panelPath(ctx, root, subdir) : root, 'version.json');
+        if (!ctx.fs.existsSync(p)) return null;
+        try { return JSON.parse(ctx.fs.readFileSync(p, 'utf8')); } catch (e) { return null; }
+    }
+
+    function openNotesUrl() {
+        try {
+            if (window.cep && window.cep.util && window.cep.util.openURLInDefaultBrowser) {
+                window.cep.util.openURLInDefaultBrowser(currentNotesUrl);
+                return;
+            }
+            if (typeof window.open === 'function') window.open(currentNotesUrl, '_blank');
+        } catch (ignore) {}
+    }
+
+    function maybeShowUpdateNotes() {
+        try {
+            var ctx = getUpdaterContext(), root = panelRoot(ctx);
+            var localInfo = readPanelVersionFile(ctx, root, '');
+            if (!localInfo) return;
+            var current = String(localInfo.version || PANEL_VER);
+            var previous = storeGet(NOTES_LAST_KEY) || '';
+            if (!previous) {
+                var backupInfo = readPanelVersionFile(ctx, root, '_backup');
+                if (backupInfo && isValidVersion(String(backupInfo.version || ''))) previous = String(backupInfo.version);
+            }
+            if (previous && isValidVersion(current) && compareVersions(current, previous) > 0 &&
+                    storeGet(NOTES_SHOWN_KEY) !== current) {
+                var notes = [];
+                if (Object.prototype.toString.call(localInfo.notes) === '[object Array]') {
+                    for (var i = 0; i < localInfo.notes.length && notes.length < 20; i++) {
+                        if (String(localInfo.notes[i] || '').trim()) notes.push(String(localInfo.notes[i]));
+                    }
+                }
+                if (!notes.length) notes.push('Файлы панели обновлены. Подробности — в CHANGELOG.md и на странице релизов.');
+                el('updNotesVersion').textContent = 'Переход: ' + previous + ' → ' + current;
+                el('updNotesList').innerHTML = notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('');
+                currentNotesUrl = String(localInfo.releaseUrl || 'https://github.com/llriglana420/DupCheck_AE/blob/main/CHANGELOG.md');
+                el('updNotesOverlay').style.display = 'flex';
+                storeSet(NOTES_SHOWN_KEY, current);
+            }
+            storeSet(NOTES_LAST_KEY, current);
+        } catch (ignoreNotes) {}
+    }
+
+    el('updNotesClose').addEventListener('click', function () {
+        el('updNotesOverlay').style.display = 'none';
+    });
+    el('updNotesGitHub').addEventListener('click', openNotesUrl);
+
     el('checkUpdBtn').addEventListener('click', function () { checkUpdates(false); });
     el('updBtn').addEventListener('click', runUpdate);
     el('updSkip').addEventListener('click', function () { el('updBanner').style.display = 'none'; });
@@ -939,16 +1020,17 @@
             el('ver').textContent = 'v' + PANEL_VER;
             el('ae').textContent = '[AE ' + r.ae + ']';
         }
-        if (UPDATE_BASE) {
+        if (UPDATE_API_BASE) {
             lastCheckAt = Date.now();
             checkUpdates(true);
         }
         syncBackupButton();
+        maybeShowUpdateNotes();
         refresh();
     });
     // окно панели получает фокус при переключении на неё в AE
     window.addEventListener('focus', function () {
-        if (!UPDATE_BASE) return;
+        if (!UPDATE_API_BASE) return;
         if (Date.now() - lastCheckAt < 30 * 60 * 1000) return; // не чаще раза в 30 минут
         lastCheckAt = Date.now();
         checkUpdates(true);

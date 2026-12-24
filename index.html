@@ -135,6 +135,13 @@
   .fissue.red { color: #ff8587; }
   .fempty { padding: 24px; text-align: center; color: #6fbf73; }
   .updateBar { flex: none; }
+  .notesOverlay { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 50;
+    background: rgba(0,0,0,.62); display: flex; align-items: center; justify-content: center; }
+  .notesDialog { width: min(600px, 88vw); max-height: 80vh; overflow: auto; background: #282c31;
+    border: 1px solid #46a758; border-radius: 6px; padding: 16px 18px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  .notesTitle { font-size: 18px; font-weight: 600; color: #fff; margin-bottom: 5px; }
+  .notesVersion { color: #8fd6a5; font-size: 12px; margin-bottom: 10px; }
+  .notesDialog li { margin: 7px 0 7px 18px; line-height: 1.45; }
 </style>
 </head>
 <body>
@@ -204,6 +211,19 @@
   <div class="row updateBar">
     <button id="checkUpdBtn" title="Проверить новую версию на GitHub">Проверить обновления</button>
     <button id="rollbackBtn" disabled title="Вернуть предыдущую версию из _backup">&#8617; Откатить</button>
+  </div>
+</div>
+
+<div id="updNotesOverlay" class="notesOverlay" style="display:none">
+  <div class="notesDialog">
+    <div class="notesTitle">Что нового</div>
+    <div class="notesVersion" id="updNotesVersion"></div>
+    <ul id="updNotesList"></ul>
+    <div class="row" style="margin-top:12px">
+      <span class="grow"></span>
+      <button id="updNotesGitHub">Открыть на GitHub</button>
+      <button id="updNotesClose" class="primary">Отлично</button>
+    </div>
   </div>
 </div>
 
