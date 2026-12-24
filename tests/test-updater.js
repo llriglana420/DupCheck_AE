@@ -24,6 +24,7 @@ function fileBody(rel, version, prefix) {
     if (rel === 'version.json') {
         const data = { version: version, files: manifest.files };
         if (manifest.notes) data.notes = manifest.notes;
+        if (manifest.notesHistory) data.notesHistory = manifest.notesHistory;
         return JSON.stringify(data);
     }
     if (rel === 'jsx/dupcheck.jsxbin') return '@JSXBIN@ES@2.0@' + prefix;
@@ -124,6 +125,7 @@ function createHarness(options) {
                         res.statusCode = 200;
                         const info = { version: options.remoteVersion, files: manifest.files };
                         if (manifest.notes) info.notes = manifest.notes;
+                        if (manifest.notesHistory) info.notesHistory = manifest.notesHistory;
                         body = JSON.stringify(info);
                     } else if (rel === options.failFile) {
                         res.statusCode = 503;
@@ -321,22 +323,45 @@ async function testPrereleaseRejectsOlderAndInvalid() {
 
 async function testUpdateNotesWindow() {
     assert(Array.isArray(manifest.notes) && manifest.notes.length > 0, 'В version.json должны быть notes для теста.');
-    const h = createHarness({
-        remoteVersion: '1.3.1a',
-        currentVersion: '1.3.1a',
-        storageSeed: { 'dupcheck.lastVersionSeen': '1.3.0a' }
+    assert(Array.isArray(manifest.notesHistory) && manifest.notesHistory.length >= 2, 'Должна быть история релизов.');
+    const target = manifest.version;
+    const g130 = manifest.notesHistory.filter(function (g) { return g.version === '1.3.0'; })[0];
+    const g131 = manifest.notesHistory.filter(function (g) { return g.version === '1.3.1'; })[0];
+
+    // Большой скачок: 1.2.5 → текущая версия — группы всех промежуточных релизов.
+    const big = createHarness({
+        remoteVersion: target,
+        currentVersion: target,
+        storageSeed: { 'dupcheck.lastVersionSeen': '1.2.5' }
     });
     try {
-        await waitFor(function () { return h.elements.updNotesOverlay.style.display === 'flex'; }, 'окно «Что нового»');
-        assert.strictEqual(h.elements.updNotesVersion.textContent, 'Переход: 1.3.0a → 1.3.1a');
-        assert(h.elements.updNotesList.innerHTML.includes(manifest.notes[0]), 'В окне показываются notes из version.json');
-        h.fire('updNotesClose');
-        assert.strictEqual(h.elements.updNotesOverlay.style.display, 'none', 'Окно закрывается кнопкой');
+        await waitFor(function () { return big.elements.updNotesOverlay.style.display === 'flex'; }, 'окно истории после большого скачка');
+        assert.strictEqual(big.elements.updNotesVersion.textContent, 'Переход: 1.2.5 → ' + target);
+        assert(big.elements.updNotesList.innerHTML.indexOf('Версия 1.3.0') < big.elements.updNotesList.innerHTML.indexOf('Версия 1.3.1'), 'Релизы идут по порядку');
+        assert(big.elements.updNotesList.innerHTML.includes(g130.items[0]) && big.elements.updNotesList.innerHTML.includes(g131.items[0]), 'Показаны изменения обоих релизов');
+        assert(!big.elements.updNotesList.innerHTML.includes('<b>Версия 1.2.5'), 'Текущая исходная версия пользователя не повторяется в changelog');
+        big.fire('updNotesClose');
+        assert.strictEqual(big.elements.updNotesOverlay.style.display, 'none', 'Окно закрывается кнопкой');
     } finally {
-        h.cleanup();
+        big.cleanup();
     }
 
-    const fresh = createHarness({ remoteVersion: '1.3.1a', currentVersion: '1.3.1a' });
+    // Внутри одной номерной базы: только notes текущей тестовой сборки.
+    const numericBase = target.replace(/[a-z]$/, '');
+    const same = createHarness({
+        remoteVersion: target,
+        currentVersion: target,
+        storageSeed: { 'dupcheck.lastVersionSeen': numericBase + 'a' }
+    });
+    try {
+        await waitFor(function () { return same.elements.updNotesOverlay.style.display === 'flex'; }, 'окно текущей сборки внутри серии');
+        assert(same.elements.updNotesList.innerHTML.includes(manifest.notes[0]), 'Внутри серии показаны notes текущей сборки');
+        assert(!same.elements.updNotesList.innerHTML.includes('<b>Версия 1.3.0'), 'При переходе внутри серии не подмешивается старый релиз');
+    } finally {
+        same.cleanup();
+    }
+
+    const fresh = createHarness({ remoteVersion: target, currentVersion: target });
     try {
         await new Promise(function (resolve) { setTimeout(resolve, 60); });
         assert.strictEqual(fresh.elements.updNotesOverlay.style.display, 'none', 'При первом запуске окно не показывается');

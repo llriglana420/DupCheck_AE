@@ -18,7 +18,7 @@
     // ==================== обновления с GitHub ====================
     var UPDATE_RAW_ROOT = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
     var UPDATE_API_BASE = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
-    var PANEL_VER = '1.3.1c';
+    var PANEL_VER = '1.3.1d';
     var UPDATE_FILES = ['CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'];
     var lastCheckAt = 0;
     var updateCheckBusy = false;
@@ -570,6 +570,9 @@
         if (info.notes != null && (Object.prototype.toString.call(info.notes) !== '[object Array]' || info.notes.length > 30)) {
             throw new Error('В version.json указан некорректный список notes.');
         }
+        if (info.notesHistory != null && (Object.prototype.toString.call(info.notesHistory) !== '[object Array]' || info.notesHistory.length > 50)) {
+            throw new Error('В version.json указан некорректный список notesHistory.');
+        }
         if (!info.files || Object.prototype.toString.call(info.files) !== '[object Array]' ||
             info.files.length !== UPDATE_FILES.length) {
             throw new Error('Список файлов в version.json неполный.');
@@ -953,6 +956,44 @@
         } catch (ignore) {}
     }
 
+    function cleanNotesList(value) {
+        var result = [];
+        if (Object.prototype.toString.call(value) !== '[object Array]') return result;
+        for (var i = 0; i < value.length && result.length < 20; i++) {
+            if (String(value[i] || '').trim()) result.push(String(value[i]));
+        }
+        return result;
+    }
+
+    function buildUpdateNotesHtml(localInfo, previous, current) {
+        var prevBase = versionParts(previous), currBase = versionParts(current), groups = [], i, g, notes, html = '';
+        // История нужна при скачке между разными номерными базами: 1.2.5 → 1.3.1.
+        if (prevBase && currBase) {
+            var prevNumeric = prevBase.nums.join('.'), currNumeric = currBase.nums.join('.');
+            if (compareVersions(prevNumeric, currNumeric) < 0 &&
+                    Object.prototype.toString.call(localInfo.notesHistory) === '[object Array]') {
+                for (i = 0; i < localInfo.notesHistory.length; i++) {
+                    g = localInfo.notesHistory[i];
+                    if (!g || !isValidVersion(g.version)) continue;
+                    var gp = versionParts(g.version);
+                    if (!gp || gp.suffix || compareVersions(g.version, prevNumeric) <= 0 || compareVersions(g.version, currNumeric) > 0) continue;
+                    notes = cleanNotesList(g.items);
+                    if (notes.length) groups.push({ version: g.version, title: String(g.title || ''), notes: notes });
+                }
+                groups.sort(function (a, b) { return compareVersions(a.version, b.version); });
+                for (i = 0; i < groups.length; i++) {
+                    g = groups[i];
+                    html += '<li><b>Версия ' + esc(g.version) + (g.title ? ' — ' + esc(g.title) : '') + '</b>' +
+                        '<ul>' + g.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></li>';
+                }
+                if (html) return html;
+            }
+        }
+        notes = cleanNotesList(localInfo.notes);
+        if (!notes.length) notes = ['Файлы панели обновлены. Подробности — в CHANGELOG.md и на странице релизов.'];
+        return notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('');
+    }
+
     function maybeShowUpdateNotes() {
         try {
             var ctx = getUpdaterContext(), root = panelRoot(ctx);
@@ -966,15 +1007,8 @@
             }
             if (previous && isValidVersion(current) && compareVersions(current, previous) > 0 &&
                     storeGet(NOTES_SHOWN_KEY) !== current) {
-                var notes = [];
-                if (Object.prototype.toString.call(localInfo.notes) === '[object Array]') {
-                    for (var i = 0; i < localInfo.notes.length && notes.length < 20; i++) {
-                        if (String(localInfo.notes[i] || '').trim()) notes.push(String(localInfo.notes[i]));
-                    }
-                }
-                if (!notes.length) notes.push('Файлы панели обновлены. Подробности — в CHANGELOG.md и на странице релизов.');
                 el('updNotesVersion').textContent = 'Переход: ' + previous + ' → ' + current;
-                el('updNotesList').innerHTML = notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('');
+                el('updNotesList').innerHTML = buildUpdateNotesHtml(localInfo, previous, current);
                 currentNotesUrl = String(localInfo.releaseUrl || 'https://github.com/llriglana420/DupCheck_AE/blob/main/CHANGELOG.md');
                 el('updNotesOverlay').style.display = 'flex';
                 storeSet(NOTES_SHOWN_KEY, current);
