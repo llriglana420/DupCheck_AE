@@ -346,14 +346,18 @@ async function testUpdateNotesWindow() {
 }
 
 async function testAtomFallback() {
+    const longSha = 'f'.repeat(64);
     const h = createHarness({
         remoteVersion: '1.3.1b',
         currentVersion: '1.3.1a',
+        commitSha: longSha,
         badApiResponse: JSON.stringify({ message: 'нестандартный JSON без sha' })
     });
     try {
         await waitFor(function () { return h.elements.updBanner.style.display !== 'none'; }, 'баннер через Atom fallback');
         assert(h.requests.some(function (u) { return u.indexOf('commits/main.atom') !== -1; }), 'Atom-фид должен быть использован при пустом sha в API');
+        assert(h.requests.some(function (u) { return u.indexOf(rawRoot + '/' + longSha + '/version.json') === 0; }), 'Из Atom должен извлекаться полный 64-символьный SHA');
+        assert(!h.requests.some(function (u) { return u.indexOf(rawRoot + '/' + longSha.slice(0, 40) + '/version.json') === 0; }), 'Нельзя запрашивать урезанный 40-символьный путь');
         h.fire('updBtn');
         await waitFor(function () { return h.elements.status.textContent.indexOf('Обновлено до 1.3.1b.') === 0; }, 'установка через Atom fallback');
         assert.strictEqual(JSON.parse(fs.readFileSync(filePath(h.root, 'version.json'), 'utf8')).version, '1.3.1b');

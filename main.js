@@ -664,7 +664,7 @@
                     if (data.message) reason = String(data.message);
                 }
                 sha = sha.replace(/^\s+|\s+$/g, '');
-                if (/^[0-9a-f]{40}$/i.test(sha)) {
+                if (/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
                     loadRemotePackageAtSha(sha, cb);
                     return;
                 }
@@ -676,9 +676,9 @@
             // Резерв без GitHub API: первый коммит в публичном Atom-фиде ветки main.
             var atomUrl = 'https://github.com/llriglana420/DupCheck_AE/commits/main.atom';
             httpGet(atomUrl, function (aErr, xml) {
-                var m = aErr ? null : String(xml || '').match(/Commit\/([0-9a-f]{40})|commit\/([0-9a-f]{40})/i);
+                var m = aErr ? null : String(xml || '').match(/Commit\/([0-9a-f]{40,64})(?![0-9a-f])|commit\/([0-9a-f]{40,64})(?![0-9a-f])/i);
                 var atomSha = m ? (m[1] || m[2]) : '';
-                if (atomSha && /^[0-9a-f]{40}$/i.test(atomSha)) {
+                if (atomSha && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(atomSha)) {
                     loadRemotePackageAtSha(atomSha, cb);
                     return;
                 }
