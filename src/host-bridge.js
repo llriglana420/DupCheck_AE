@@ -6,7 +6,7 @@
 
     var UPDATE_RAW_ROOT = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
     var UPDATE_API_BASE = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
-    var PANEL_VER = '1.3.5c';
+    var PANEL_VER = '1.3.5';
     var lastCheckAt = 0;
     var updateCheckBusy = false;
     var pendingUpdate = null;
