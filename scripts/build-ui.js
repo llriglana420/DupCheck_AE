@@ -34,6 +34,10 @@ if (!fs.existsSync(bridgePath)) {
 
 const manifest = JSON.parse(fs.readFileSync(versionPath, 'utf8'));
 const bridgeCode = fs.readFileSync(bridgePath, 'utf8');
+if (bridgeCode.trim().slice(0, 14) !== '(function () {') {
+    console.error('src/host-bridge.js должен содержать только чистый мост (начинаться с "(function () {"), без вшитого бандла UI.');
+    process.exit(1);
+}
 const expectedVerLine = "var PANEL_VER = '" + manifest.version + "';";
 if (bridgeCode.indexOf(expectedVerLine) === -1) {
     console.error('Рассинхрон версий: в src/host-bridge.js ожидается ' + expectedVerLine);
