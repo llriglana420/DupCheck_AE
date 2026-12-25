@@ -26,7 +26,7 @@ Error generating stack: `+i.message+`
 
     var UPDATE_RAW_ROOT = 'https://raw.githubusercontent.com/llriglana420/DupCheck_AE';
     var UPDATE_API_BASE = 'https://api.github.com/repos/llriglana420/DupCheck_AE';
-    var PANEL_VER = '1.3.5b';
+    var PANEL_VER = '1.3.5c';
     var lastCheckAt = 0;
     var updateCheckBusy = false;
     var pendingUpdate = null;
@@ -354,7 +354,7 @@ Error generating stack: `+i.message+`
         }
         return {
             fs: req('fs'), path: req('path'), os: req('os'),
-            https: req('https'), url: req('url'), Buffer: req('buffer').Buffer
+            https: req('https'), url: req('url'), Buffer: req('buffer').Buffer, crypto: req('crypto')
         };
     }
 
@@ -385,12 +385,13 @@ Error generating stack: `+i.message+`
         return ctx.path.join.apply(ctx.path, [root].concat(String(rel).split('/')));
     }
 
-    function httpGet(url, cb, redirects) {
+    function httpGet(url, cb, redirects, asBuffer) {
         var ctx, req, finished = false;
         function done(err, text) {
             if (finished) return;
             finished = true;
-            cb(err, text || '');
+            if (err) { cb(err, asBuffer ? null : ''); return; }
+            cb(null, text != null ? text : (asBuffer ? null : ''));
         }
         try { ctx = getUpdaterContext(); }
         catch (e) { done(e.message, ''); return; }
@@ -406,7 +407,7 @@ Error generating stack: `+i.message+`
                 if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
                     res.resume();
                     if ((redirects || 0) >= 5) { done('Слишком много перенаправлений.', ''); return; }
-                    httpGet(ctx.url.resolve(target, res.headers.location), cb, (redirects || 0) + 1);
+                    httpGet(ctx.url.resolve(target, res.headers.location), cb, (redirects || 0) + 1, asBuffer);
                     return;
                 }
                 if (res.statusCode !== 200) {
@@ -425,7 +426,7 @@ Error generating stack: `+i.message+`
                     chunks.push(chunk);
                 });
                 res.on('error', function (e) { done(String(e.message || e), ''); });
-                res.on('end', function () { done(null, ctx.Buffer.concat(chunks).toString('utf8')); });
+                res.on('end', function () { var buf = ctx.Buffer.concat(chunks); done(null, asBuffer ? buf : buf.toString('utf8')); });
             });
             req.setTimeout(30000, function () {
                 done('Превышено время ожидания.', '');
@@ -461,6 +462,62 @@ Error generating stack: `+i.message+`
         return pa.suffix < pb.suffix ? -1 : 1;
     }
 
+    // Дополнительные файлы пакета (assets): version.json.files остаётся прежним 6-файловым
+    // ядром (чтобы его принимали старые клиенты), а любые новые файлы идут в assets с SHA-256.
+    function assetMap(info) {
+        if (!info || !info.assets || Object.prototype.toString.call(info.assets) !== '[object Object]') return {};
+        return info.assets;
+    }
+
+    function isSafeAssetPath(rel) {
+        rel = String(rel || '');
+        if (!rel || rel.length > 120) return false;
+        if (!/^[A-Za-z0-9_.\-\/]+$/.test(rel)) return false;
+        if (rel.charAt(0) === '/' || rel.indexOf('//') !== -1) return false;
+        var parts = rel.split('/'), i;
+        for (i = 0; i < parts.length; i++) {
+            if (!parts[i] || parts[i] === '.' || parts[i] === '..') return false;
+        }
+        return true;
+    }
+
+    function packageAssetPaths(info) {
+        var map = assetMap(info), keys = [], k;
+        for (k in map) { if (map.hasOwnProperty(k)) keys.push(k); }
+        return keys;
+    }
+
+    function packageInstallFiles(info) {
+        var files = UPDATE_FILES.slice(), extra = packageAssetPaths(info), i;
+        for (i = 0; i < extra.length; i++) {
+            if (UPDATE_FILES.indexOf(extra[i]) === -1) files.push(extra[i]);
+        }
+        return files;
+    }
+
+    function sha256Hex(ctx, data) {
+        return ctx.crypto.createHash('sha256').update(data).digest('hex').toLowerCase();
+    }
+
+    function verifySha256(ctx, data, expectedSha) {
+        var exp = String(expectedSha || '').toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(exp)) return false;
+        return sha256Hex(ctx, data) === exp;
+    }
+
+    function localAssetState(ctx, root, info) {
+        var map = assetMap(info), paths = packageAssetPaths(info), missing = [];
+        for (var i = 0; i < paths.length; i++) {
+            var rel = paths[i], ok = false;
+            try {
+                var p = panelPath(ctx, root, rel);
+                if (ctx.fs.existsSync(p)) ok = verifySha256(ctx, ctx.fs.readFileSync(p), map[rel]);
+            } catch (e) { ok = false; }
+            if (!ok) missing.push(rel);
+        }
+        return { allOk: missing.length === 0, missing: missing };
+    }
+
     function parseUpdateInfo(txt) {
         var info;
         try { info = JSON.parse(txt); }
@@ -488,6 +545,18 @@ Error generating stack: `+i.message+`
         for (i = 0; i < UPDATE_FILES.length; i++) {
             if (!seen[UPDATE_FILES[i]]) throw new Error('В обновлении отсутствует ' + UPDATE_FILES[i]);
         }
+        if (info.assets != null) {
+            if (Object.prototype.toString.call(info.assets) !== '[object Object]') throw new Error('Поле assets в version.json должно быть объектом.');
+            var aKeys = [], ak;
+            for (ak in info.assets) { if (info.assets.hasOwnProperty(ak)) aKeys.push(ak); }
+            if (aKeys.length > 50) throw new Error('Слишком много файлов в поле assets version.json.');
+            for (var ai = 0; ai < aKeys.length; ai++) {
+                var ap = aKeys[ai], av = String(info.assets[ap] || '').toLowerCase();
+                if (!isSafeAssetPath(ap)) throw new Error('Небезопасный путь в assets: ' + ap);
+                if (UPDATE_FILES.indexOf(ap) !== -1) throw new Error('Файл ' + ap + ' уже входит в основной список files.');
+                if (!/^[0-9a-f]{64}$/.test(av)) throw new Error('Некорректный SHA-256 у файла в assets: ' + ap);
+            }
+        }
         return info;
     }
 
@@ -508,15 +577,29 @@ Error generating stack: `+i.message+`
         ctx.fs.rmdirSync(target);
     }
 
-    function copyPanelFiles(ctx, sourceRoot, targetRoot) {
-        for (var i = 0; i < UPDATE_FILES.length; i++) {
-            var rel = UPDATE_FILES[i];
+    function copyPanelFiles(ctx, sourceRoot, targetRoot, relList, allowMissing) {
+        var list = relList || UPDATE_FILES, copied = [], missing = [];
+        for (var i = 0; i < list.length; i++) {
+            var rel = list[i];
             var source = panelPath(ctx, sourceRoot, rel);
             var target = panelPath(ctx, targetRoot, rel);
-            if (!ctx.fs.existsSync(source)) throw new Error('Не найден файл: ' + source);
+            if (!ctx.fs.existsSync(source)) {
+                if (allowMissing) { missing.push(rel); continue; }
+                throw new Error('Не найден файл: ' + source);
+            }
             ensureDir(ctx, ctx.path.dirname(target));
             ctx.fs.copyFileSync(source, target);
+            copied.push(rel);
         }
+        return { copied: copied, missing: missing };
+    }
+
+    function readVersionFileSafe(ctx, dir) {
+        try {
+            var p = panelPath(ctx, dir, 'version.json');
+            if (!ctx.fs.existsSync(p)) return null;
+            return JSON.parse(ctx.fs.readFileSync(p, 'utf8'));
+        } catch (e) { return null; }
     }
 
     function hasCompleteBackup(ctx, root) {
@@ -562,7 +645,7 @@ Error generating stack: `+i.message+`
         return parts && parts.suffix ? 'beta' : 'main';
     }
 
-    function fetchRemotePackage(cb, channelName) {
+    function fetchBranchShaOnly(cb, channelName) {
         var channel = channelName === 'beta' ? 'beta' : (channelName === 'main' ? 'main' : getUpdateChannel());
         httpGet(UPDATE_API_BASE + '/commits/' + channel, function (err, txt) {
             var data, sha = '', reason = '';
@@ -575,27 +658,28 @@ Error generating stack: `+i.message+`
                     if (data.message) reason = String(data.message);
                 }
                 sha = sha.replace(/^\s+|\s+$/g, '');
-                if (/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
-                    loadRemotePackageAtSha(sha, cb);
-                    return;
-                }
+                if (/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) { cb(null, sha); return; }
                 if (!reason) reason = 'нет SHA: ' + String(txt || '').slice(0, 160);
             } else {
                 reason = String(err);
             }
 
-            // Резерв без GitHub API: первый коммит в публичном Atom-фиде выбранной ветки.
             var atomUrl = 'https://github.com/llriglana420/DupCheck_AE/commits/' + channel + '.atom';
             httpGet(atomUrl, function (aErr, xml) {
                 var m = aErr ? null : String(xml || '').match(/Commit\/([0-9a-f]{40,64})(?![0-9a-f])|commit\/([0-9a-f]{40,64})(?![0-9a-f])/i);
                 var atomSha = m ? (m[1] || m[2]) : '';
-                if (atomSha && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(atomSha)) {
-                    loadRemotePackageAtSha(atomSha, cb);
-                    return;
-                }
+                if (atomSha && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(atomSha)) { cb(null, atomSha); return; }
                 cb('GitHub API: ' + reason + '; резерв Atom: ' + (aErr || 'SHA не найден'), null);
             });
         });
+    }
+
+    function fetchRemotePackage(cb, channelName) {
+        var channel = channelName === 'beta' ? 'beta' : (channelName === 'main' ? 'main' : getUpdateChannel());
+        fetchBranchShaOnly(function (err, sha) {
+            if (err || !sha) { cb(err || 'SHA коммита не найден', null); return; }
+            loadRemotePackageAtSha(sha, cb);
+        }, channel);
     }
 
     // silent=true — фоновая проверка без смены статуса при ошибке.
@@ -770,20 +854,29 @@ Error generating stack: `+i.message+`
             setStatus(message, 'err');
         }
 
+        var installFiles = packageInstallFiles(info), assetHashes = assetMap(info);
+
         function install() {
             setStatus(opts.statusPrefix || 'Файлы скачаны. Создаю бэкап и устанавливаю обновление…', 'busy');
             var backup = ctx.path.join(root, '_backup');
-            try { copyPanelFiles(ctx, root, backup); }
-            catch (backupError) {
+            try { removeTree(ctx, backup); } catch (ignoreOldBackup) {}
+            try {
+                // Ядро из 6 файлов должно существовать локально; новые ассеты могли ещё не скачиваться.
+                copyPanelFiles(ctx, root, backup, UPDATE_FILES, false);
+                copyPanelFiles(ctx, root, backup, packageAssetPaths(info), true);
+            } catch (backupError) {
                 abortUpdate('Обновление отменено — бэкап не удался: ' +
                     String(backupError.message || backupError) + '. Текущая версия не изменена.');
                 return;
             }
 
-            var replaced = [];
+            var replaced = [], backupExisted = {};
+            for (var bi = 0; bi < installFiles.length; bi++) {
+                backupExisted[installFiles[bi]] = ctx.fs.existsSync(panelPath(ctx, backup, installFiles[bi]));
+            }
             try {
-                for (var i = 0; i < UPDATE_FILES.length; i++) {
-                    var rel = UPDATE_FILES[i];
+                for (var i = 0; i < installFiles.length; i++) {
+                    var rel = installFiles[i];
                     var target = panelPath(ctx, root, rel);
                     ensureDir(ctx, ctx.path.dirname(target));
                     replaced.push(rel);
@@ -793,7 +886,11 @@ Error generating stack: `+i.message+`
                 var rollbackErrors = [];
                 for (var j = 0; j < replaced.length; j++) {
                     try {
-                        ctx.fs.copyFileSync(panelPath(ctx, backup, replaced[j]), panelPath(ctx, root, replaced[j]));
+                        if (backupExisted[replaced[j]]) {
+                            ctx.fs.copyFileSync(panelPath(ctx, backup, replaced[j]), panelPath(ctx, root, replaced[j]));
+                        } else {
+                            removeTree(ctx, panelPath(ctx, root, replaced[j]));
+                        }
                     } catch (restoreError) { rollbackErrors.push(replaced[j] + ': ' + String(restoreError.message || restoreError)); }
                 }
                 var message = 'Обновление не установлено: ' + String(installError.message || installError);
@@ -807,8 +904,7 @@ Error generating stack: `+i.message+`
             PANEL_VER = info.version;
             backupAvailable = true;
             pendingUpdate = null;
-            patchView({ ver: 'v' + PANEL_VER });
-            patchView({ updBanner: false });
+            patchView({ ver: 'v' + PANEL_VER, updBanner: false });
             if (opts.switchToMain) {
                 patchView({ channel: 'main' });
                 storeSet('dupcheck.updateChannel', 'main');
@@ -820,21 +916,25 @@ Error generating stack: `+i.message+`
 
         var idx = 0;
         function next() {
-            if (idx >= UPDATE_FILES.length) { install(); return; }
-            var rel = UPDATE_FILES[idx++];
-            setStatus('Скачиваю ' + rel + ' (' + idx + '/' + UPDATE_FILES.length + ')…', 'busy');
+            if (idx >= installFiles.length) { install(); return; }
+            var rel = installFiles[idx++], isAsset = Object.prototype.hasOwnProperty.call(assetHashes, rel);
+            setStatus('Скачиваю ' + rel + ' (' + idx + '/' + installFiles.length + ')…', 'busy');
             httpGet(packageBase + '/' + rel, function (downloadError, body) {
                 if (downloadError) {
                     abortUpdate('Не удалось скачать ' + rel + ': ' + downloadError + '. Текущая версия не изменена.');
                     return;
                 }
-                if (rel === 'jsx/dupcheck.jsxbin' && body.indexOf('@JSXBIN@ES@') !== 0) {
+                if (isAsset && !verifySha256(ctx, body, assetHashes[rel])) {
+                    abortUpdate('Файл ' + rel + ' не прошёл проверку SHA-256. Текущая версия не изменена.');
+                    return;
+                }
+                if (rel === 'jsx/dupcheck.jsxbin' && String(body).indexOf('@JSXBIN@ES@') !== 0) {
                     abortUpdate('Файл движка JSXBIN повреждён. Текущая версия не изменена.');
                     return;
                 }
                 if (rel === 'version.json') {
                     try {
-                        if (parseUpdateInfo(body).version !== info.version) throw new Error('версия изменилась во время загрузки');
+                        if (parseUpdateInfo(String(body)).version !== info.version) throw new Error('версия изменилась во время загрузки');
                     } catch (e) {
                         abortUpdate('Пакет обновления несогласован: ' + e.message);
                         return;
@@ -843,14 +943,14 @@ Error generating stack: `+i.message+`
                 try {
                     var target = panelPath(ctx, stage, rel);
                     ensureDir(ctx, ctx.path.dirname(target));
-                    ctx.fs.writeFileSync(target, body, 'utf8');
+                    ctx.fs.writeFileSync(target, body);
                 } catch (writeError) {
                     abortUpdate('Не удалось подготовить ' + rel + ': ' +
                         String(writeError.message || writeError) + '. Текущая версия не изменена.');
                     return;
                 }
                 next();
-            });
+            }, 0, isAsset);
         }
         next();
     }
@@ -923,7 +1023,7 @@ Error generating stack: `+i.message+`
             root = panelRoot(ctx);
             if (!hasCompleteBackup(ctx, root)) throw new Error('Полный бэкап в папке _backup не найден.');
             safety = ctx.fs.mkdtempSync(ctx.path.join(ctx.os.tmpdir(), 'dupcheck-rollback-'));
-            copyPanelFiles(ctx, root, safety); // страховка текущего состояния
+            copyPanelFiles(ctx, root, safety, packageInstallFiles(readVersionFileSafe(ctx, root)), true); // страховка текущего состояния
         } catch (e) {
             try { if (ctx && safety) removeTree(ctx, safety); } catch (ignore) {}
             setBusy(false);
@@ -932,10 +1032,21 @@ Error generating stack: `+i.message+`
         }
 
         var backup = ctx.path.join(root, '_backup'), replaced = [];
+        var backupInfo = readVersionFileSafe(ctx, backup);
+        var curInfo = readVersionFileSafe(ctx, root);
+        var backupFiles = packageInstallFiles(backupInfo), curFiles = packageInstallFiles(curInfo);
         try {
-            for (var i = 0; i < UPDATE_FILES.length; i++) {
-                replaced.push(UPDATE_FILES[i]);
-                ctx.fs.copyFileSync(panelPath(ctx, backup, UPDATE_FILES[i]), panelPath(ctx, root, UPDATE_FILES[i]));
+            for (var i = 0; i < backupFiles.length; i++) {
+                var bRel = backupFiles[i];
+                if (!ctx.fs.existsSync(panelPath(ctx, backup, bRel))) continue;
+                replaced.push(bRel);
+                ensureDir(ctx, ctx.path.dirname(panelPath(ctx, root, bRel)));
+                ctx.fs.copyFileSync(panelPath(ctx, backup, bRel), panelPath(ctx, root, bRel));
+            }
+            // Удаляем файлы текущей версии, которых не было в восстанавливаемом бэкапе (например, ассеты).
+            for (var d = 0; d < curFiles.length; d++) {
+                if (UPDATE_FILES.indexOf(curFiles[d]) !== -1) continue; // ядро уже восстановлено
+                if (backupFiles.indexOf(curFiles[d]) === -1) removeTree(ctx, panelPath(ctx, root, curFiles[d]));
             }
         } catch (rollbackError) {
             var restoreErrors = [];
@@ -954,8 +1065,8 @@ Error generating stack: `+i.message+`
 
         try {
             removeTree(ctx, safety);
-            var restored = JSON.parse(ctx.fs.readFileSync(panelPath(ctx, root, 'version.json'), 'utf8'));
-            if (isValidVersion(String(restored.version || ''))) {
+            var restored = readVersionFileSafe(ctx, root);
+            if (restored && isValidVersion(String(restored.version || ''))) {
                 PANEL_VER = String(restored.version);
                 patchView({ ver: 'v' + PANEL_VER });
             }
@@ -963,7 +1074,7 @@ Error generating stack: `+i.message+`
         pendingUpdate = null;
         patchView({ updBanner: false });
         setBusy(false);
-        restartCepPanel('Откат выполнен (' + UPDATE_FILES.length + ' файлов).', PANEL_VER);
+        restartCepPanel('Откат выполнен (' + replaced.length + ' файлов).', PANEL_VER);
     }
 
     // ==================== окно «Что нового» ====================
@@ -1148,8 +1259,179 @@ Error generating stack: `+i.message+`
         }
     };
 
-    if (window.DUP_UI && typeof window.DUP_UI.mount === 'function') {
-        window.DUP_UI.mount(document.getElementById('root'), hostApi);
+    // Автодокачка ассетов из version.json.assets при старте. Старый клиент скачивает только
+    // 6 файлов ядра (включая этот main.js) — после перезагрузки мы сами докачиваем ui-bundle.js
+    // по точному SHA коммита ветки, проверяем SHA-256 и только тогда загружаем UI в window.
+    function showAssetBoot(message, isError, retryCb) {
+        var rootEl = document.getElementById('root');
+        if (!rootEl) return;
+        rootEl.innerHTML = '';
+        var wrap = document.createElement('div');
+        wrap.style.cssText = 'padding:20px;font-family:"Segoe UI",sans-serif;color:#eaecef;font-size:12px;line-height:1.5;';
+        var title = document.createElement('div');
+        title.style.cssText = 'font-weight:600;margin-bottom:8px;color:' + (isError ? '#ff9a9e' : '#b9d5ff') + ';';
+        title.textContent = isError ? 'Не удалось загрузить файлы интерфейса' : 'Подготовка панели…';
+        var txt = document.createElement('div');
+        txt.id = 'assetBootStatus';
+        txt.style.cssText = 'color:#b9bec7;white-space:pre-line;margin-bottom:12px;';
+        txt.textContent = String(message || '');
+        wrap.appendChild(title);
+        wrap.appendChild(txt);
+        if (retryCb) {
+            var btn = document.createElement('button');
+            btn.id = 'assetRetryBtn';
+            btn.className = 'primary';
+            btn.type = 'button';
+            btn.textContent = 'Повторить загрузку';
+            btn.onclick = function () { retryCb(); };
+            wrap.appendChild(btn);
+        }
+        rootEl.appendChild(wrap);
     }
-    bootPanel(0);
+
+    function ensureAssetsReady(onReady) {
+        var running = false;
+        function attempt() {
+            if (running) return;
+            running = true;
+            var ctx, root, localInfo;
+            try {
+                ctx = getUpdaterContext();
+                root = panelRoot(ctx);
+                localInfo = readVersionFileSafe(ctx, root);
+            } catch (e) {
+                running = false;
+                onReady(false, 'Не удалось прочитать папку панели: ' + String(e.message || e));
+                return;
+            }
+            var state = localAssetState(ctx, root, localInfo);
+            if (state.allOk) { running = false; onReady(true, ''); return; }
+
+            var missingList = state.missing, total = missingList.length;
+            var vp = versionParts(localInfo && localInfo.version);
+            var branch = (vp && vp.suffix) ? 'beta' : 'main';
+            showAssetBoot('Докачиваю недостающие файлы интерфейса (' + total + ' шт.) для версии ' +
+                ((localInfo && localInfo.version) || '') + '…', false, null);
+
+            fetchBranchShaOnly(function (shaErr, sha) {
+                if (shaErr || !sha) {
+                    running = false;
+                    onReady(false, 'Не удалось получить коммит ветки ' + branch + ': ' + (shaErr || 'пустой SHA'));
+                    return;
+                }
+                var stage;
+                try {
+                    stage = ctx.fs.mkdtempSync(ctx.path.join(ctx.os.tmpdir(), 'dupcheck-assets-'));
+                } catch (stErr) {
+                    running = false;
+                    onReady(false, 'Не удалось создать временную папку: ' + String(stErr.message || stErr));
+                    return;
+                }
+
+                var idx = 0;
+                function nextAsset() {
+                    if (idx >= missingList.length) {
+                        // Все скачаны и проверены по SHA-256 — переносим в папку панели.
+                        try {
+                            for (var k = 0; k < missingList.length; k++) {
+                                var targetRel = missingList[k];
+                                var dst = panelPath(ctx, root, targetRel);
+                                ensureDir(ctx, ctx.path.dirname(dst));
+                                ctx.fs.copyFileSync(panelPath(ctx, stage, targetRel), dst);
+                            }
+                            removeTree(ctx, stage);
+                        } catch (cpErr) {
+                            running = false;
+                            try { removeTree(ctx, stage); } catch (i1) {}
+                            onReady(false, 'Не удалось записать файлы интерфейса в папку панели: ' + String(cpErr.message || cpErr));
+                            return;
+                        }
+                        var after = localAssetState(ctx, root, localInfo);
+                        running = false;
+                        if (after.allOk) onReady(true, '');
+                        else onReady(false, 'Файлы после записи не прошли проверку SHA-256.');
+                        return;
+                    }
+                    var rel = missingList[idx++];
+                    var expSha = assetMap(localInfo)[rel];
+                    showAssetBoot('Скачиваю ' + rel + ' (' + idx + '/' + total + ') и проверяю контрольную сумму…', false, null);
+                    httpGet(UPDATE_RAW_ROOT + '/' + sha + '/' + rel, function (dErr, buf) {
+                        if (dErr || !buf) {
+                            running = false;
+                            try { removeTree(ctx, stage); } catch (i2) {}
+                            onReady(false, 'Скачивание ' + rel + ' не удалось: ' + (dErr || 'пустой ответ'));
+                            return;
+                        }
+                        if (!verifySha256(ctx, buf, expSha)) {
+                            running = false;
+                            try { removeTree(ctx, stage); } catch (i3) {}
+                            onReady(false, 'Контрольная сумма SHA-256 файла ' + rel + ' не совпала с version.json. Повторите попытку.');
+                            return;
+                        }
+                        try {
+                            var stFile = panelPath(ctx, stage, rel);
+                            ensureDir(ctx, ctx.path.dirname(stFile));
+                            ctx.fs.writeFileSync(stFile, buf);
+                        } catch (wErr) {
+                            running = false;
+                            try { removeTree(ctx, stage); } catch (i4) {}
+                            onReady(false, 'Ошибка записи временного файла ' + rel + ': ' + String(wErr.message || wErr));
+                            return;
+                        }
+                        nextAsset();
+                    }, 0, true);
+                }
+                nextAsset();
+            }, branch);
+        }
+        attempt();
+    }
+
+    function mountUiFromVerifiedFile() {
+        ensureAssetsReady(function (ok, err) {
+            if (!ok) {
+                var rootEl = document.getElementById('root');
+                if (rootEl) {
+                    rootEl.innerHTML = '';
+                    var d = document.createElement('div');
+                    d.style.cssText = 'padding:20px;font-family:"Segoe UI",sans-serif;color:#eaecef;font-size:12px;line-height:1.5;';
+                    var t = document.createElement('div');
+                    t.style.cssText = 'font-weight:600;color:#ff9a9e;margin-bottom:8px;';
+                    t.textContent = 'Не удалось загрузить файлы интерфейса';
+                    var msg = document.createElement('div');
+                    msg.id = 'assetBootStatus';
+                    msg.style.cssText = 'color:#ffb1b4;white-space:pre-line;margin-bottom:12px;';
+                    msg.textContent = String(err || 'неизвестная ошибка');
+                    var b = document.createElement('button');
+                    b.id = 'assetRetryBtn';
+                    b.className = 'primary';
+                    b.type = 'button';
+                    b.textContent = 'Повторить загрузку';
+                    b.onclick = function () { mountUiFromVerifiedFile(); };
+                    d.appendChild(t); d.appendChild(msg); d.appendChild(b);
+                    rootEl.appendChild(d);
+                }
+                return;
+            }
+            try {
+                var ctx = getUpdaterContext(), root = panelRoot(ctx);
+                var code = ctx.fs.readFileSync(panelPath(ctx, root, 'ui-bundle.js'), 'utf8');
+                (0, window.eval)(code);
+            } catch (eLoad) {
+                // Битый локальный файл или сбой чтения — показываем путь восстановления.
+                var rEl = document.getElementById('root');
+                if (rEl) rEl.innerHTML = '';
+                showAssetBoot('Ошибка запуска файла ui-bundle.js: ' + String(eLoad && eLoad.message || eLoad), true, mountUiFromVerifiedFile);
+                return;
+            }
+            if (window.DUP_UI && typeof window.DUP_UI.mount === 'function') {
+                window.DUP_UI.mount(document.getElementById('root'), hostApi);
+                bootPanel(0);
+            } else {
+                showAssetBoot('Файл ui-bundle.js не предоставил интерфейс DUP_UI.', true, mountUiFromVerifiedFile);
+            }
+        });
+    }
+
+    mountUiFromVerifiedFile();
 })();

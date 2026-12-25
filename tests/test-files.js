@@ -214,7 +214,14 @@ assert(main.includes("callXS('DUP_testNameTemplate'"), 'main.js не вызыв�
 assert(main.includes("callXS('DUP_savePresetText'"), 'main.js не вызывает экспорт пресета');
 assert(main.includes("callXS('DUP_openPresetText'"), 'main.js не вызывает импорт пресета');
 assert(main.includes("callXS('DUP_revealProjectItem'"), 'main.js не вызывает переход в Project');
-assert(html.indexOf('src="ui-bundle.js') === -1, 'index.html не должен подключать отдельный ui-bundle.js');
-assert(main.includes('window.DUP_UI'), 'Собранный main.js должен включать React UI (window.DUP_UI)');
+assert(html.indexOf('src="ui-bundle.js') === -1, 'index.html не должен жёстко подключать ui-bundle.js (его грузит мост после проверки хеша)');
+const manifestData = JSON.parse(fs.readFileSync(path.join(project, 'version.json'), 'utf8'));
+assert(main.includes('ensureAssetsReady'), 'main.js должен содержать механизм проверки и авто-докачки ассетов');
+assert(fs.existsSync(path.join(project, 'ui-bundle.js')), 'Собранный ui-bundle.js должен существовать');
+assert(manifestData.assets && typeof manifestData.assets['ui-bundle.js'] === 'string' && /^[0-9a-f]{64}$/.test(manifestData.assets['ui-bundle.js']),
+    'version.json.assets должен содержать SHA-256 ui-bundle.js');
+const crypto = require('crypto');
+const actualUiSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(project, 'ui-bundle.js'))).digest('hex');
+assert.strictEqual(manifestData.assets['ui-bundle.js'], actualUiSha, 'Хеш ui-bundle.js в version.json.assets должен совпадать с файлом');
 
 console.log('OK: вкладка «Файлы» — шаблоны, пресеты, гомоглифы, уровни важности, read-only режим и переход.');

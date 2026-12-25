@@ -5,6 +5,7 @@
   "description": "DupCheck CEP panel — ExtendScript engine + React/Motion UI bundle",
   "scripts": {
     "build": "node scripts/build-ui.js",
+    "pretest": "node scripts/build-ui.js",
     "test": "node tests/test-updater.js && node tests/test-files.js && node tests/test-presets-ui.js"
   },
   "dependencies": {

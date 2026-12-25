@@ -24,22 +24,38 @@ function filePath(root, rel) {
     return path.join.apply(path, [root].concat(rel.split('/')));
 }
 
+function uiBundleBytes() {
+    return fs.readFileSync(path.join(project, 'ui-bundle.js'));
+}
+
 function fileBody(rel, version, prefix) {
     if (rel === 'version.json') {
         const data = { version: version, files: manifest.files };
+        if (manifest.assets) data.assets = manifest.assets;
         if (manifest.notes) data.notes = manifest.notes;
         if (manifest.notesHistory) data.notesHistory = manifest.notesHistory;
         return JSON.stringify(data);
     }
+    if (rel === 'ui-bundle.js') return uiBundleBytes();
     if (rel === 'jsx/dupcheck.jsxbin') return '@JSXBIN@ES@2.0@' + prefix;
     return prefix + ':' + rel;
 }
 
-function writePanel(root, version, prefix) {
+function writePanel(root, version, prefix, options) {
+    options = options || {};
     for (const rel of manifest.files) {
         const target = filePath(root, rel);
         ensureDir(path.dirname(target));
         fs.writeFileSync(target, fileBody(rel, version, prefix), 'utf8');
+    }
+    // Ассеты по умолчанию уже лежат локально с правильным хешем.
+    // omitLocalAssets моделирует клиента <=1.3.4/1.3.5b, который скачал только 6 файлов ядра.
+    if (!options.omitLocalAssets && manifest.assets) {
+        for (const rel of Object.keys(manifest.assets)) {
+            const target = filePath(root, rel);
+            ensureDir(path.dirname(target));
+            fs.writeFileSync(target, uiBundleBytes());
+        }
     }
 }
 
@@ -86,8 +102,9 @@ async function createHarness(options) {
     const replacedUrls = [];
     const requests = [];
 
-    writePanel(root, currentVersion, 'old');
+    writePanel(root, currentVersion, 'old', options);
     const oldSnapshot = snapshot(root);
+    let assetFailLeft = options.failAssetRequests || 0;
 
     let mockEngineVer = options.engineVersion || currentVersion;
     let staleEngineReloadsLeft = options.staleReloads || 0;
@@ -136,10 +153,12 @@ async function createHarness(options) {
                     if (rel === 'version.json') {
                         res.statusCode = 200;
                         const info = { version: remoteVersion, files: manifest.files };
+                        if (manifest.assets) info.assets = manifest.assets;
                         if (manifest.notes) info.notes = manifest.notes;
                         if (manifest.notesHistory) info.notesHistory = manifest.notesHistory;
                         body = JSON.stringify(info);
-                    } else if (rel === options.failFile) {
+                    } else if (rel === options.failFile || (rel === 'ui-bundle.js' && assetFailLeft > 0)) {
+                        if (rel === 'ui-bundle.js' && assetFailLeft > 0) assetFailLeft--;
                         res.statusCode = 503;
                     } else {
                         res.statusCode = 200;
@@ -148,7 +167,7 @@ async function createHarness(options) {
                 }
                 callback(res);
                 if (res.statusCode === 200) {
-                    res.emit('data', Buffer.from(body, 'utf8'));
+                    res.emit('data', Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8'));
                     res.emit('end');
                 }
             }, 0);
@@ -257,13 +276,15 @@ async function createHarness(options) {
     window.CSInterface = MockCSInterface; // мок поверх реального CSInterface.js
     window.eval(mainSource);
 
-    // Дожидаемся монтирования корневых контролов React.
-    await waitFor(function () {
-        return window.document.getElementById('status') &&
-            window.document.getElementById('updateChannel') &&
-            window.document.getElementById('updBanner') &&
-            window.document.getElementById('fileScan');
-    }, 'монтирование React-панели');
+    // Дожидаемся монтирования корневых контролов React (если не тестируем экран ошибки докачки).
+    if (!options.deferUiWait) {
+        await waitFor(function () {
+            return window.document.getElementById('status') &&
+                window.document.getElementById('updateChannel') &&
+                window.document.getElementById('updBanner') &&
+                window.document.getElementById('fileScan');
+        }, 'монтирование React-панели');
+    }
 
     const elementsProxy = new Proxy({}, {
         get: function (target, prop) {

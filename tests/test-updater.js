@@ -313,13 +313,60 @@ async function testHardReloadRetriesOnStaleEngine() {
 
         const html = fs.readFileSync(path.join(project, 'index.html'), 'utf8');
         assert(/<script src="main\.js\?v=[^"]+"><\/script>/.test(html), 'index.html подключает main.js с cache-buster версией');
-        assert(html.indexOf('src="ui-bundle.js') === -1, 'index.html не ссылается на отдельный ui-bundle.js — UI внутри main.js');
+        assert(html.indexOf('src="ui-bundle.js') === -1, 'index.html не ссылается напрямую на ui-bundle.js — его загружает проверенный мост');
         assert(html.includes('http-equiv="Cache-Control"'), 'В index.html отключён кэш CEF через meta-тег');
         assert.deepStrictEqual(manifest.files, [
             'CSXS/manifest.xml', 'index.html', 'main.js', 'CSInterface.js', 'jsx/dupcheck.jsxbin', 'version.json'
         ], 'version.json.files строго равен прежним 6 файлам — совместимость со старыми апдейтерами');
-        const combinedMain = fs.readFileSync(path.join(project, 'main.js'), 'utf8');
-        assert(combinedMain.includes('window.DUP_UI'), 'Собранный main.js включает в себя React/Motion UI');
+        const bridgeMain = fs.readFileSync(path.join(project, 'main.js'), 'utf8');
+        assert(bridgeMain.includes('ensureAssetsReady'), 'main.js содержит мост проверки и авто-докачки assets');
+        assert(manifest.assets && manifest.assets['ui-bundle.js'], 'version.json.assets содержит SHA-256 ui-bundle.js');
+        const crypto = require('crypto');
+        const diskUiSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(project, 'ui-bundle.js'))).digest('hex');
+        assert.strictEqual(diskUiSha, manifest.assets['ui-bundle.js'], 'Локальный ui-bundle.js совпадает с хешем в version.json');
+    } finally {
+        h.cleanup();
+    }
+}
+
+async function testAssetAutoDownloadWhenMissing() {
+    const crypto = require('crypto');
+    const expectedSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(project, 'ui-bundle.js'))).digest('hex');
+    // Старый апдейтер поставил новый main.js + version.json (6 файлов), но ui-bundle.js на диске нет.
+    const h = await createHarness({
+        currentVersion: manifest.version,
+        remoteVersion: manifest.version,
+        omitLocalAssets: true
+    });
+    try {
+        await waitFor(function () { return fs.existsSync(filePath(h.root, 'ui-bundle.js')); }, 'ui-bundle.js докачан на диск');
+        await waitFor(function () { return h.elements.status && h.elements.ver.textContent === 'v' + manifest.version; }, 'React UI смонтирован после докачки');
+        const diskHash = crypto.createHash('sha256').update(fs.readFileSync(filePath(h.root, 'ui-bundle.js'))).digest('hex');
+        assert.strictEqual(diskHash, expectedSha, 'Докачанный ui-bundle.js прошёл проверку SHA-256');
+        const shaMatch = h.requests.find(function (u) { return u.indexOf('/ui-bundle.js') !== -1; });
+        assert(shaMatch && new RegExp(rawRoot + '/[0-9a-f]{40}/ui-bundle\\.js').test(shaMatch), 'ui-bundle.js запрошен по полному SHA коммита: ' + shaMatch);
+    } finally {
+        h.cleanup();
+    }
+}
+
+async function testAssetDownloadFailureAndRetry() {
+    const crypto = require('crypto');
+    const expectedSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(project, 'ui-bundle.js'))).digest('hex');
+    const h = await createHarness({
+        currentVersion: manifest.version,
+        remoteVersion: manifest.version,
+        omitLocalAssets: true,
+        failAssetRequests: 1,
+        deferUiWait: true
+    });
+    try {
+        await waitFor(function () { return h.document.getElementById('assetRetryBtn'); }, 'кнопка повтора после сбоя сети');
+        assert.strictEqual(fs.existsSync(filePath(h.root, 'ui-bundle.js')), false, 'Битый/недокачанный файл не записан в папку панели');
+        h.fire('assetRetryBtn');
+        await waitFor(function () { return h.document.getElementById('status') && h.document.getElementById('updateChannel'); }, 'UI загрузился после нажатия «Повторить загрузку»');
+        const diskHash = crypto.createHash('sha256').update(fs.readFileSync(filePath(h.root, 'ui-bundle.js'))).digest('hex');
+        assert.strictEqual(diskHash, expectedSha, 'После повтора файл соответствует SHA-256');
     } finally {
         h.cleanup();
     }
@@ -344,7 +391,8 @@ async function testStartupEngineSelfHeal() {
 const steps = [
     testSuccessAndRollback, testDownloadFailure, testInstallFailure, testPrereleaseSequence,
     testPrereleaseRejectsOlderAndInvalid, testUpdateNotesWindow, testAtomFallback, testChannelSwitch,
-    testHardReloadRetriesOnStaleEngine, testStartupEngineSelfHeal, testStableRollbackToMain
+    testHardReloadRetriesOnStaleEngine, testStartupEngineSelfHeal, testStableRollbackToMain,
+    testAssetAutoDownloadWhenMissing, testAssetDownloadFailureAndRetry
 ];
 (async function () {
     const watchdog = setTimeout(function () {
@@ -358,7 +406,7 @@ const steps = [
 
     }
     clearTimeout(watchdog);
-    console.log('OK: jsdom + React UI — SHA-пакет (6 прежних файлов, React UI внутри main.js), каналы, обновление, откат, стабильный возврат, перезагрузка движка и окно новостей.');
+    console.log('OK: jsdom + React UI — SHA-пакет (6 файлов ядра + assets с SHA-256 и авто-докачкой), каналы, обновление, откат, стабильный возврат, перезагрузка движка и окно новостей.');
     process.exit(0);
 })().catch(function (error) {
     console.error(error.stack || error);
